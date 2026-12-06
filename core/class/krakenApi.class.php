@@ -1,0 +1,103 @@
+<?php
+
+namespace Jeedom\Kraken;
+
+use RuntimeException;
+use stdClass;
+
+final class Api
+{
+    private const BALANCE_PATH = '/0/private/Balance';
+    public const INVALID_CREDENTIALS = 401;
+
+    public static function decodeSecret(string $apiKey, string $apiSecret): string
+    {
+        $secret = base64_decode($apiSecret, true);
+        if (!preg_match('/\A[A-Za-z0-9+\/=_-]+\z/', $apiKey) || $secret === false || $secret === '') {
+            throw new RuntimeException(__('Clé API ou secret Kraken de format invalide.', __FILE__));
+        }
+        return $secret;
+    }
+
+    /** @return array<string, string> Soldes décimaux, par symbole Kraken. */
+    public static function getBalances(string $apiKey, string $apiSecret, string $nonce): array
+    {
+        $secret = self::decodeSecret($apiKey, $apiSecret);
+        if (!extension_loaded('curl')) {
+            throw new RuntimeException(__('L’extension PHP cURL est requise.', __FILE__));
+        }
+
+        // Le nonce doit rester un entier JSON, même sur un système PHP 32 bits.
+        $body = '{"nonce":' . $nonce . ',"assetVersion":1}';
+        $digest = hash('sha256', $nonce . $body, true);
+        $signature = base64_encode(hash_hmac('sha512', self::BALANCE_PATH . $digest, $secret, true));
+        $curl = curl_init('https://api.kraken.com' . self::BALANCE_PATH);
+        if ($curl === false) {
+            throw new RuntimeException(__('Impossible d’initialiser la connexion à Kraken.', __FILE__));
+        }
+        try {
+            if (!curl_setopt_array($curl, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_HTTPHEADER => [
+                    'Content-Type: application/json',
+                    'API-Key: ' . $apiKey,
+                    'API-Sign: ' . $signature,
+                ],
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => 10,
+            ])) {
+                throw new RuntimeException(__('Impossible de configurer la connexion à Kraken.', __FILE__));
+            }
+            $response = curl_exec($curl);
+            if ($response === false) {
+                throw new RuntimeException(__('Connexion à Kraken impossible, erreur cURL :', __FILE__) . ' ' . curl_errno($curl));
+            }
+            $status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+            if ($status !== 200) {
+                throw new RuntimeException(__('Kraken a répondu avec le statut HTTP :', __FILE__) . ' ' . $status);
+            }
+            return self::readBalances($response);
+        } finally {
+            curl_close($curl);
+        }
+    }
+
+    private static function readBalances(string $response): array
+    {
+        $data = json_decode($response);
+        if (!is_object($data) || !isset($data->error) || !is_array($data->error)) {
+            throw new RuntimeException(__('Réponse Kraken invalide.', __FILE__));
+        }
+        if ($data->error !== []) {
+            if (in_array('EAPI:Invalid key', $data->error, true) || in_array('EAPI:Invalid signature', $data->error, true)) {
+                throw new RuntimeException(__('Clé API ou secret refusé par Kraken. Vérifiez les identifiants, puis relancez l’actualisation.', __FILE__), self::INVALID_CREDENTIALS);
+            }
+            if (in_array('EGeneral:Permission denied', $data->error, true)) {
+                throw new RuntimeException(__('La clé Kraken doit autoriser « Query Funds ».', __FILE__));
+            }
+            if (in_array('EAPI:Invalid nonce', $data->error, true)) {
+                throw new RuntimeException(__('Nonce refusé par Kraken. Vérifiez l’horloge de Jeedom et utilisez une clé dédiée.', __FILE__));
+            }
+            if (in_array('EGeneral:Temporary lockout', $data->error, true)) {
+                throw new RuntimeException(__('Kraken a temporairement bloqué les requêtes API depuis cette adresse IP.', __FILE__));
+            }
+            throw new RuntimeException(__('Kraken a refusé la lecture des soldes.', __FILE__));
+        }
+        if (!isset($data->result) || !$data->result instanceof stdClass) {
+            throw new RuntimeException(__('La réponse Kraken ne contient pas de liste de soldes valide.', __FILE__));
+        }
+
+        $balances = [];
+        foreach ($data->result as $asset => $amount) {
+            if (!preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/', $asset)
+                || !is_string($amount) || !preg_match('/\A-?[0-9]+(?:\.[0-9]+)?\z/', $amount)
+                || !is_finite((float) $amount)) {
+                throw new RuntimeException(__('Un actif ou un solde Kraken est invalide.', __FILE__));
+            }
+            $balances[$asset] = $amount;
+        }
+        return $balances;
+    }
+}
