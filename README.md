@@ -42,8 +42,10 @@ Créez un équipement **Répartition en %** et choisissez une **Valorisation sou
 
 La répartition relit les soldes selon son propre horaire et utilise l’unité configurée sur la valorisation source. Si un actif n’a pas de cours, les derniers pourcentages sont conservés et une erreur est signalée. Un portefeuille vide remet les parts existantes à zéro.
 
-Dans l’onglet **Équipement**, cochez **Afficher le camembert de répartition** et sauvegardez pour remplacer l’affichage standard de la tuile Jeedom par un graphique en anneau Highcharts, avec la part totale au centre, une légende triée par poids et les pourcentages au survol ou dans la légende. Le titre et le bouton **Actualiser** restent disponibles. Décochez l’option pour retrouver l’affichage standard ; les commandes et leur historique sont conservés. Le graphique se met à jour quand les parts changent. Les actifs dont la commande est masquée apparaissent en gris dans le graphique et sont omis de la légende.
+Dans l’onglet **Équipement**, cochez **Afficher le camembert de répartition** et sauvegardez pour remplacer uniquement la zone des commandes de la tuile Jeedom par un graphique en anneau Highcharts. Le bandeau et les commandes de tuile standard Jeedom sont conservés. Le graphique présente la part totale au centre, une légende triée par poids et les pourcentages au survol ou dans la légende. Décochez l’option pour retrouver l’affichage standard ; les commandes et leur historique sont conservés. Le graphique se met à jour quand les parts changent. Les actifs dont la commande est masquée apparaissent en gris dans le graphique et sont omis de la légende.
 
 ## Test local
+
+Le contenu du graphique est défini dans [allocationPie.html](core/template/dashboard/allocationPie.html), commun aux tuiles Jeedom sur ordinateur et sur mobile.
 
 Lancez `php -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php tests/krakenApiTest.php` avec les extensions cURL, OpenSSL, pcntl et sockets. L’autoloader charge le moteur cron de Jeedom ; le transport est simulé, sans connexion à Kraken.

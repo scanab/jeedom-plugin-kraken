@@ -89,17 +89,14 @@ class kraken extends eqLogic
         }
 
         $_version = jeedom::versionAlias($_version);
-        $mobile = $_version === 'mobile';
-        $replace['#tileSize#'] = $mobile ? '' : 'width:' . $replace['#width#'] . ';height:' . $replace['#height#'] . ';';
-        $replace['#nameClass#'] = $mobile ? '' : 'reportModeVisible';
-        $replace['#nameLinkHidden#'] = $mobile ? 'hidden' : '';
-        $replace['#refreshHidden#'] = $replace['#refresh_id#'] === '' ? 'hidden' : '';
-        $replace['#refreshLabel#'] = htmlspecialchars(__('Actualiser', __FILE__), ENT_QUOTES, 'UTF-8');
-        $replace['#pie#'] = $this->renderAllocationPie();
-        return $this->postToHtml($_version, template_replace($replace, getTemplate('core', 'dashboard', 'allocationPie', 'kraken')));
+        $replace['#calledFrom#'] = 'eqLogic';
+        $replace['#eqLogic_class#'] = 'eqLogic_layout_default';
+        $replace['#class#'] = trim(($replace['#class#'] ?? '') . ' kraken-allocation-widget');
+        $replace['#cmd#'] = $this->renderAllocationPie($replace['#uid#']);
+        return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $_version, 'eqLogic')));
     }
 
-    private function renderAllocationPie(): string
+    private function renderAllocationPie(string $uid): string
     {
         $points = [];
         foreach ($this->getCmd('info') as $cmd) {
@@ -132,38 +129,22 @@ class kraken extends eqLogic
         usort($points, static function (array $left, array $right): int {
             return $right['y'] <=> $left['y'];
         });
-        $data = json_encode($points, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-        $chartLabel = htmlspecialchars(__('Répartition des actifs du portefeuille.', __FILE__), ENT_QUOTES, 'UTF-8');
-        $seriesName = json_encode(__('Répartition', __FILE__), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-        $centerCaption = json_encode(__('du portefeuille', __FILE__), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-        $chartUnavailable = json_encode(__('Graphique indisponible : Highcharts est introuvable.', __FILE__), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
-        return '<div class="kraken-allocation-pie" style="width:100%;height:100%;min-height:190px;flex:1">'
-            . '<div class="kraken-allocation-chart" role="img" aria-label="' . $chartLabel . '" style="width:100%;height:100%;min-height:190px"></div>'
-            . '<script>(function(){'
-            . 'const host=document.querySelector(\'.eqLogic[data-eqLogic_uid="#uid#"] .kraken-allocation-chart\');'
-            . 'const points=' . $data . ';'
-            . 'if(!host)return;if(typeof Highcharts==="undefined"){host.textContent=' . $chartUnavailable . ';return;}'
-            . 'const tile=host.closest(".eqLogic-widget");'
-            . 'const textColor=getComputedStyle(tile).color;'
-            . 'Highcharts.chart(host,{chart:{type:"pie",backgroundColor:"transparent",animation:false,spacing:[4,4,0,4],style:{fontFamily:"inherit"},'
-            . 'events:{render:function(){const center=this.series[0].center;if(!center)return;'
-            . 'const total=points.reduce((sum,point)=>sum+point.y,0).toFixed(0)+"%";'
-            . 'if(!this.krakenTotalLabel)this.krakenTotalLabel=this.renderer.text(total,0,0).attr({align:"center"}).css({color:textColor,fontSize:"20px",fontWeight:"600"}).add();'
-            . 'this.krakenTotalLabel.attr({text:total,x:center[0],y:center[1]+7});'
-            . 'if(!this.krakenCaption)this.krakenCaption=this.renderer.text(' . $centerCaption . ',0,0).attr({align:"center"}).css({color:textColor,fontSize:"10px"}).add();'
-            . 'this.krakenCaption.attr({x:center[0],y:center[1]+22});'
-            . '}}},'
-            . 'title:{text:null},credits:{enabled:false},exporting:{enabled:false},tooltip:{backgroundColor:getComputedStyle(tile).backgroundColor,'
-            . 'borderColor:textColor,style:{color:textColor},pointFormat:"<b>{point.name}</b>: {point.y:.2f}%"},'
-            . 'legend:{enabled:true,align:"center",verticalAlign:"bottom",layout:"horizontal",maxHeight:48,itemWidth:100,padding:2,margin:4,itemDistance:8,'
-            . 'labelFormatter:function(){return this.name+"  "+Highcharts.numberFormat(this.y,2)+"%";},'
-            . 'itemStyle:{color:textColor,fontSize:"11px",fontWeight:"400",textOverflow:"ellipsis"},symbolHeight:8,symbolWidth:8,symbolRadius:4,'
-            . 'navigation:{activeColor:textColor,animation:false,arrowSize:10}},'
-            . 'plotOptions:{pie:{innerSize:"62%",borderWidth:2,borderColor:textColor,showInLegend:true,dataLabels:{enabled:false},'
-            . 'states:{hover:{brightness:0.12},inactive:{opacity:0.55}}},series:{animation:false,states:{inactive:{opacity:1}}}},'
-            . 'series:[{name:' . $seriesName . ',data:points,showInLegend:true}]});'
-            . '})();</script></div>';
+        $template = getTemplate('core', 'dashboard', 'allocationPie', 'kraken');
+        if ($template === '') {
+            throw new RuntimeException(__('Template du graphique de répartition introuvable.', __FILE__));
+        }
+
+        return template_replace([
+            '#chartLabel#' => htmlspecialchars(__('Répartition des actifs du portefeuille.', __FILE__), ENT_QUOTES, 'UTF-8'),
+            '#chartConfig#' => json_encode([
+                'selector' => '.eqLogic[data-eqLogic_uid="' . $uid . '"] .kraken-allocation-chart',
+                'points' => $points,
+                'seriesName' => __('Répartition', __FILE__),
+                'centerCaption' => __('du portefeuille', __FILE__),
+                'unavailableMessage' => __('Graphique indisponible : Highcharts est introuvable.', __FILE__),
+            ], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT),
+        ], $template);
     }
 
     private function isRefreshDue(DateTimeImmutable $now): bool

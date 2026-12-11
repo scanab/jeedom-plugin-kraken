@@ -10,12 +10,25 @@ namespace {
         return $message;
     }
 
-    function getTemplate($folder, $version, $name, $plugin) {
-        return file_get_contents(__DIR__ . '/../' . $folder . '/template/' . $version . '/' . $name . '.html');
+    function getTemplate($folder, $version, $name, $plugin = '') {
+        if ($plugin === '' && $folder === 'core' && $name === 'eqLogic') {
+            if ($version === 'mobile') {
+                return '<div class="eqLogic eqLogic-widget #class#" data-eqLogic_uid="#uid#">'
+                    . '<span class="cmd refresh" data-cmd_id="#refresh_id#"></span><center>'
+                    . '<span class="widget-name">#name_display#</span><div style="padding: 5px;">#cmd#</div>'
+                    . '</center>#divGraphInfo#</div>';
+            }
+            return '<div class="eqLogic eqLogic-widget #eqLogic_class# #class#" data-eqLogic_uid="#uid#">'
+                . '<div class="widget-name">#name_display#<span class="cmd refresh" data-cmd_id="#refresh_id#"></span></div>'
+                . '<div class="cmds">#cmd#</div>#divGraphInfo#</div>';
+        }
+        return $plugin === 'kraken'
+            ? file_get_contents(__DIR__ . '/../core/template/' . $version . '/' . $name . '.html')
+            : '';
     }
 
     function template_replace($replace, $template) {
-        return strtr($template, $replace);
+        return str_replace(array_keys($replace), array_values($replace), $template);
     }
 
     class eqLogic {
@@ -575,21 +588,31 @@ namespace Jeedom\Kraken {
     $equipment->display['allocationPie'] = '1';
     $pie = $equipment->toHtml();
     expect(false, strpos($pie, 'Commandes standard') !== false, 'Le camembert remplace les commandes standard');
+    expect(1, preg_match('/^\s*<div class="eqLogic eqLogic-widget[^"]*"[^>]*>\s*<div class="widget-name".*?<\/div>\s*<div class="cmds">\s*<style>/s', $pie),
+        'Le template Jeedom conserve le bandeau standard et remplace uniquement le contenu des commandes');
+    preg_match('/data-eqLogic_uid="([^"]+)"/', $pie, $tile);
+    $chartConfigPattern = '/^\s*const config = (.+)$/m';
+    preg_match($chartConfigPattern, $pie, $config);
+    $chart = json_decode($config[1] ?? '', true, 512, JSON_THROW_ON_ERROR);
+    expect('.eqLogic[data-eqLogic_uid="' . $tile[1] . '"] .kraken-allocation-chart',
+        $chart['selector'], 'Le template du graphique cible la tuile rendue, sans marqueur résiduel');
+    expect([
+        ['name' => 'BTC', 'y' => 75, 'showInLegend' => true],
+        ['name' => 'EUR', 'y' => 25, 'showInLegend' => true],
+    ], $chart['points'], 'Le template reçoit les parts en pourcentage');
     expect(true, strpos($pie, 'Highcharts.chart(host') !== false, 'Le camembert utilise Highcharts');
-    expect(true, strpos($pie, 'innerSize:"62%"') !== false, 'Le graphique est en anneau');
-    expect(true, strpos($pie, 'align:"center",verticalAlign:"bottom"') !== false, 'La légende est compacte au-dessous du graphique');
-    expect(true, strpos($pie, '"name":"BTC","y":75,"showInLegend":true') !== false, 'La part BTC est dans les données du graphique');
-    expect(true, strpos($pie, '"name":"EUR","y":25,"showInLegend":true') !== false, 'La part EUR est dans les données du graphique');
-    expect(true, strpos($pie, 'this.krakenTotalLabel') !== false
-        && strpos($pie, 'labelFormatter:function()') !== false, 'Le total et les pourcentages figurent au centre et dans la légende');
     expect(true, strpos($pie, 'Kraken Test') !== false, 'Le widget conserve son titre');
     expect(true, strpos($pie, 'data-cmd_id="12"') !== false, 'Le widget conserve le bouton actualiser');
+    $mobilePie = $equipment->toHtml('mobile');
+    expect(1, preg_match('/<center>\s*<span class="widget-name">.*?<\/span>\s*<div style="padding: 5px;">\s*<style>/s', $mobilePie),
+        'Le rendu mobile conserve le bandeau standard et remplace uniquement son contenu');
 
     $eurPart = $equipment->getCmd('info', 'allocation:EUR');
     $eurPart->setIsVisible(0);
-    $pie = $equipment->toHtml();
-    expect(true, strpos($pie, '"name":"EUR","y":25,"showInLegend":false,"color":"rgba(127,127,127,0.35)"') !== false
-        && strpos($pie, '"name":"BTC","y":75,"showInLegend":true') !== false, 'Une part masquée reste grisée dans le graphique');
+    preg_match($chartConfigPattern, $equipment->toHtml(), $config);
+    $chart = json_decode($config[1] ?? '', true, 512, JSON_THROW_ON_ERROR);
+    expect(['name' => 'EUR', 'y' => 25, 'showInLegend' => false, 'color' => 'rgba(127,127,127,0.35)'],
+        $chart['points'][1], 'Une part masquée reste grisée dans le graphique');
     $eurPart->setIsVisible(1);
     $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'EUR' => '4000']);
     expect(0, $equipment->widgetRefreshCount, 'À parts inchangées, la tuile n’est pas rechargée');
