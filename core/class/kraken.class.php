@@ -101,11 +101,8 @@ class kraken extends eqLogic
 
     private function renderAllocationPie(): string
     {
-        $sectors = '';
-        $legend = '';
-        $end = 0.0;
-        $index = 0;
-        foreach ($this->getCmd('info', null, true) as $cmd) {
+        $points = [];
+        foreach ($this->getCmd('info') as $cmd) {
             $logicalId = $cmd->getLogicalId();
             if (strpos($logicalId, self::ALLOCATION_PREFIX) !== 0) {
                 continue;
@@ -118,30 +115,55 @@ class kraken extends eqLogic
             if (!($share > 0.0 && $share <= 100.0)) {
                 continue;
             }
-
-            $color = 'hsl(' . ($index++ * 137 % 360) . ', 65%, 52%)';
-            $start = $end;
-            $end = min(100.0, $start + $share);
-            $sectors .= sprintf(
-                '<circle cx="50" cy="50" r="25" pathLength="100" stroke="%s" stroke-dasharray="%.8F 100" stroke-dashoffset="%.8F"/>',
-                $color,
-                $end - $start,
-                -$start
-            );
-            $asset = htmlspecialchars(substr($logicalId, strlen(self::ALLOCATION_PREFIX)), ENT_QUOTES, 'UTF-8');
-            $percent = $share < 0.01 ? '&lt; 0,01' : number_format($share, 2, ',', '');
-            $legend .= '<li><span aria-hidden="true" style="color:' . $color . '">&#9679;</span> ' . $asset . ' : ' . $percent . ' %</li>';
+            $point = [
+                'name' => substr($logicalId, strlen(self::ALLOCATION_PREFIX)),
+                'y' => $share,
+                'showInLegend' => (bool) $cmd->getIsVisible(),
+            ];
+            if (!$cmd->getIsVisible()) {
+                $point['color'] = 'rgba(127,127,127,0.35)';
+            }
+            $points[] = $point;
         }
-        if ($sectors === '') {
+        if ($points === []) {
             return '<p class="kraken-allocation-pie">' . __('Aucune part positive à afficher.', __FILE__) . '</p>';
         }
 
-        return '<figure class="kraken-allocation-pie" style="display:flex;flex:1;min-height:0;flex-direction:column;margin:0;padding:4px;overflow:hidden;box-sizing:border-box">'
-            . '<svg viewBox="0 0 100 100" aria-hidden="true" style="display:block;width:100%;min-height:0;flex:1 1 auto">'
-            . '<circle cx="50" cy="50" r="50" fill="gray" opacity="0.25"/>'
-            . '<g fill="none" stroke-width="50" transform="rotate(-90 50 50)">' . $sectors . '</g></svg>'
-            . '<ul style="display:flex;flex-wrap:wrap;flex-shrink:0;justify-content:center;gap:2px 8px;list-style:none;max-height:35%;overflow:auto;padding:0;margin:4px 0 0">'
-            . $legend . '</ul></figure>';
+        usort($points, static function (array $left, array $right): int {
+            return $right['y'] <=> $left['y'];
+        });
+        $data = json_encode($points, JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $chartLabel = htmlspecialchars(__('Répartition des actifs du portefeuille.', __FILE__), ENT_QUOTES, 'UTF-8');
+        $seriesName = json_encode(__('Répartition', __FILE__), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $centerCaption = json_encode(__('du portefeuille', __FILE__), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $chartUnavailable = json_encode(__('Graphique indisponible : Highcharts est introuvable.', __FILE__), JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+
+        return '<div class="kraken-allocation-pie" style="width:100%;height:100%;min-height:190px;flex:1">'
+            . '<div class="kraken-allocation-chart" role="img" aria-label="' . $chartLabel . '" style="width:100%;height:100%;min-height:190px"></div>'
+            . '<script>(function(){'
+            . 'const host=document.querySelector(\'.eqLogic[data-eqLogic_uid="#uid#"] .kraken-allocation-chart\');'
+            . 'const points=' . $data . ';'
+            . 'if(!host)return;if(typeof Highcharts==="undefined"){host.textContent=' . $chartUnavailable . ';return;}'
+            . 'const tile=host.closest(".eqLogic-widget");'
+            . 'const textColor=getComputedStyle(tile).color;'
+            . 'Highcharts.chart(host,{chart:{type:"pie",backgroundColor:"transparent",animation:false,spacing:[4,4,0,4],style:{fontFamily:"inherit"},'
+            . 'events:{render:function(){const center=this.series[0].center;if(!center)return;'
+            . 'const total=points.reduce((sum,point)=>sum+point.y,0).toFixed(0)+"%";'
+            . 'if(!this.krakenTotalLabel)this.krakenTotalLabel=this.renderer.text(total,0,0).attr({align:"center"}).css({color:textColor,fontSize:"20px",fontWeight:"600"}).add();'
+            . 'this.krakenTotalLabel.attr({text:total,x:center[0],y:center[1]+7});'
+            . 'if(!this.krakenCaption)this.krakenCaption=this.renderer.text(' . $centerCaption . ',0,0).attr({align:"center"}).css({color:textColor,fontSize:"10px"}).add();'
+            . 'this.krakenCaption.attr({x:center[0],y:center[1]+22});'
+            . '}}},'
+            . 'title:{text:null},credits:{enabled:false},exporting:{enabled:false},tooltip:{backgroundColor:getComputedStyle(tile).backgroundColor,'
+            . 'borderColor:textColor,style:{color:textColor},pointFormat:"<b>{point.name}</b>: {point.y:.2f}%"},'
+            . 'legend:{enabled:true,align:"center",verticalAlign:"bottom",layout:"horizontal",maxHeight:48,itemWidth:100,padding:2,margin:4,itemDistance:8,'
+            . 'labelFormatter:function(){return this.name+"  "+Highcharts.numberFormat(this.y,2)+"%";},'
+            . 'itemStyle:{color:textColor,fontSize:"11px",fontWeight:"400",textOverflow:"ellipsis"},symbolHeight:8,symbolWidth:8,symbolRadius:4,'
+            . 'navigation:{activeColor:textColor,animation:false,arrowSize:10}},'
+            . 'plotOptions:{pie:{innerSize:"62%",borderWidth:2,borderColor:textColor,showInLegend:true,dataLabels:{enabled:false},'
+            . 'states:{hover:{brightness:0.12},inactive:{opacity:0.55}}},series:{animation:false,states:{inactive:{opacity:1}}}},'
+            . 'series:[{name:' . $seriesName . ',data:points,showInLegend:true}]});'
+            . '})();</script></div>';
     }
 
     private function isRefreshDue(DateTimeImmutable $now): bool

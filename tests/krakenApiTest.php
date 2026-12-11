@@ -574,20 +574,22 @@ namespace Jeedom\Kraken {
 
     $equipment->display['allocationPie'] = '1';
     $pie = $equipment->toHtml();
-    expect(true, strpos($pie, 'Commandes standard') === false
-        && strpos($pie, '<svg viewBox="0 0 100 100"') !== false
-        && strpos($pie, 'stroke-dasharray="75.00000000 100"') !== false
-        && strpos($pie, 'BTC : 75,00 %') !== false
-        && strpos($pie, 'EUR : 25,00 %') !== false
-        && strpos($pie, 'Kraken Test') !== false
-        && strpos($pie, 'data-cmd_id="12"') !== false, 'Le widget remplace les commandes et garde le titre et l’actualisation');
+    expect(false, strpos($pie, 'Commandes standard') !== false, 'Le camembert remplace les commandes standard');
+    expect(true, strpos($pie, 'Highcharts.chart(host') !== false, 'Le camembert utilise Highcharts');
+    expect(true, strpos($pie, 'innerSize:"62%"') !== false, 'Le graphique est en anneau');
+    expect(true, strpos($pie, 'align:"center",verticalAlign:"bottom"') !== false, 'La légende est compacte au-dessous du graphique');
+    expect(true, strpos($pie, '"name":"BTC","y":75,"showInLegend":true') !== false, 'La part BTC est dans les données du graphique');
+    expect(true, strpos($pie, '"name":"EUR","y":25,"showInLegend":true') !== false, 'La part EUR est dans les données du graphique');
+    expect(true, strpos($pie, 'this.krakenTotalLabel') !== false
+        && strpos($pie, 'labelFormatter:function()') !== false, 'Le total et les pourcentages figurent au centre et dans la légende');
+    expect(true, strpos($pie, 'Kraken Test') !== false, 'Le widget conserve son titre');
+    expect(true, strpos($pie, 'data-cmd_id="12"') !== false, 'Le widget conserve le bouton actualiser');
 
     $eurPart = $equipment->getCmd('info', 'allocation:EUR');
     $eurPart->setIsVisible(0);
     $pie = $equipment->toHtml();
-    expect(true, strpos($pie, 'EUR :') === false
-        && substr_count($pie, 'stroke-dasharray=') === 1
-        && strpos($pie, 'stroke-dasharray="75.00000000 100"') !== false, 'Une part masquée ne change pas l’angle de la part restante');
+    expect(true, strpos($pie, '"name":"EUR","y":25,"showInLegend":false,"color":"rgba(127,127,127,0.35)"') !== false
+        && strpos($pie, '"name":"BTC","y":75,"showInLegend":true') !== false, 'Une part masquée reste grisée dans le graphique');
     $eurPart->setIsVisible(1);
     $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'EUR' => '4000']);
     expect(0, $equipment->widgetRefreshCount, 'À parts inchangées, la tuile n’est pas rechargée');
