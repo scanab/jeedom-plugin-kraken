@@ -34,12 +34,14 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                 }
                 ?>
                 <div class="eqLogicDisplayCard cursor kraken-equipment-card<?= $badge === null ? '' : ' kraken-equipment-card-' . $badge[0] ?> <?= $equipment->getIsEnable() ? '' : 'disableCard' ?>" data-eqLogic_id="<?= (int) $equipment->getId() ?>">
-                    <img src="<?= htmlspecialchars($equipment->getImage(), ENT_QUOTES, 'UTF-8') ?>" alt="">
-                    <?php if ($badge !== null) { ?>
-                        <span class="kraken-equipment-type-badge" title="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>" aria-label="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>">
-                            <i class="fas fa-<?= $badge[1] ?>" aria-hidden="true"></i>
-                        </span>
-                    <?php } ?>
+                    <span class="kraken-equipment-image">
+                        <img src="<?= htmlspecialchars($equipment->getImage(), ENT_QUOTES, 'UTF-8') ?>" alt="">
+                        <?php if ($badge !== null) { ?>
+                            <span class="kraken-equipment-type-badge" title="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>" aria-label="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>">
+                                <i class="fas fa-<?= $badge[1] ?>" aria-hidden="true"></i>
+                            </span>
+                        <?php } ?>
+                    </span>
                     <br><span class="name"><?= htmlspecialchars($equipment->getName(), ENT_QUOTES, 'UTF-8') ?></span>
                 </div>
             <?php } ?>
