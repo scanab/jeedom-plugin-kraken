@@ -58,6 +58,13 @@
 
       const tileStyle = getComputedStyle(host.closest('.eqLogic-widget'))
       const textColor = tileStyle.color
+      if (config.mobile) {
+        host.addEventListener('click', function (event) {
+          const sector = event.target.closest('.history[data-cmd_id]')
+          if (sector) jeedomUtils.loadPage('history', config.historyTitle, sector.dataset.cmd_id)
+        })
+      }
+
       Highcharts.chart(host, {
         chart: {
           type: 'pie',
@@ -67,25 +74,12 @@
           style: { fontFamily: 'inherit' },
           events: {
             render: function () {
-              const center = this.series[0].center
-              if (!center) return
-
-              const total = config.points.reduce((sum, point) => sum + point.y, 0).toFixed(0) + '%'
-              if (!this.krakenTotalLabel) {
-                this.krakenTotalLabel = this.renderer.text(total, 0, 0)
-                  .attr({ align: 'center' })
-                  .css({ color: textColor, fontSize: '20px', fontWeight: '600' })
-                  .add()
+              // Le gestionnaire Jeedom sur ordinateur reconnaît ces marqueurs.
+              for (const point of this.series[0].points) {
+                if (point.options.historyCmdId && point.graphic) {
+                  point.graphic.addClass('history cursor').attr({ 'data-cmd_id': point.options.historyCmdId })
+                }
               }
-              this.krakenTotalLabel.attr({ text: total, x: center[0], y: center[1] + 7 })
-
-              if (!this.krakenCaption) {
-                this.krakenCaption = this.renderer.text(config.centerCaption, 0, 0)
-                  .attr({ align: 'center' })
-                  .css({ color: textColor, fontSize: '10px' })
-                  .add()
-              }
-              this.krakenCaption.attr({ x: center[0], y: center[1] + 22 })
             }
           }
         },

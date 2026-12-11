@@ -92,11 +92,11 @@ class kraken extends eqLogic
         $replace['#calledFrom#'] = 'eqLogic';
         $replace['#eqLogic_class#'] = 'eqLogic_layout_default';
         $replace['#class#'] = trim(($replace['#class#'] ?? '') . ' kraken-allocation-widget');
-        $replace['#cmd#'] = $this->renderAllocationPie($replace['#uid#']);
+        $replace['#cmd#'] = $this->renderAllocationPie($replace['#uid#'], $_version);
         return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $_version, 'eqLogic')));
     }
 
-    private function renderAllocationPie(string $uid): string
+    private function renderAllocationPie(string $uid, string $version): string
     {
         $points = [];
         foreach ($this->getCmd('info') as $cmd) {
@@ -112,13 +112,16 @@ class kraken extends eqLogic
             if (!($share > 0.0 && $share <= 100.0)) {
                 continue;
             }
+            $visible = (bool) $cmd->getIsVisible();
             $point = [
                 'name' => substr($logicalId, strlen(self::ALLOCATION_PREFIX)),
                 'y' => $share,
-                'showInLegend' => (bool) $cmd->getIsVisible(),
+                'showInLegend' => $visible,
             ];
-            if (!$cmd->getIsVisible()) {
+            if (!$visible) {
                 $point['color'] = 'rgba(127,127,127,0.35)';
+            } elseif ($cmd->getIsHistorized() == 1) {
+                $point['historyCmdId'] = (int) $cmd->getId();
             }
             $points[] = $point;
         }
@@ -141,7 +144,8 @@ class kraken extends eqLogic
                 'selector' => '.eqLogic[data-eqLogic_uid="' . $uid . '"] .kraken-allocation-chart',
                 'points' => $points,
                 'seriesName' => __('Répartition', __FILE__),
-                'centerCaption' => __('du portefeuille', __FILE__),
+                'mobile' => $version === 'mobile',
+                'historyTitle' => __('Historique', __FILE__),
                 'unavailableMessage' => __('Graphique indisponible : Highcharts est introuvable.', __FILE__),
             ], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT),
         ], $template);

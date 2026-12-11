@@ -71,6 +71,7 @@ namespace {
     }
 
     class cmd {
+        public $id;
         private $logicalId;
         private $unit;
         private $isHistorized;
@@ -79,6 +80,7 @@ namespace {
         public $subType;
         public $value;
 
+        public function getId() { return $this->id; }
         public function setLogicalId($id) { $this->logicalId = $id; }
         public function getLogicalId() { return $this->logicalId; }
         public function setUnite($unit) { $this->unit = $unit; }
@@ -585,6 +587,10 @@ namespace Jeedom\Kraken {
     $standardWidget = $equipment->toHtml();
     expect(true, strpos($standardWidget, 'Commandes standard') !== false, 'Le camembert est désactivé par défaut');
 
+    $btcPart = $equipment->getCmd('info', 'allocation:BTC');
+    $btcPart->id = 31;
+    $eurPart = $equipment->getCmd('info', 'allocation:EUR');
+    $eurPart->id = 32;
     $equipment->display['allocationPie'] = '1';
     $pie = $equipment->toHtml();
     expect(false, strpos($pie, 'Commandes standard') !== false, 'Le camembert remplace les commandes standard');
@@ -597,22 +603,29 @@ namespace Jeedom\Kraken {
     expect('.eqLogic[data-eqLogic_uid="' . $tile[1] . '"] .kraken-allocation-chart',
         $chart['selector'], 'Le template du graphique cible la tuile rendue, sans marqueur résiduel');
     expect([
-        ['name' => 'BTC', 'y' => 75, 'showInLegend' => true],
-        ['name' => 'EUR', 'y' => 25, 'showInLegend' => true],
-    ], $chart['points'], 'Le template reçoit les parts en pourcentage');
+        ['name' => 'BTC', 'y' => 75, 'showInLegend' => true, 'historyCmdId' => 31],
+        ['name' => 'EUR', 'y' => 25, 'showInLegend' => true, 'historyCmdId' => 32],
+    ], $chart['points'], 'Chaque part historisée cible sa propre commande');
+    expect(false, $chart['mobile'], 'Sur ordinateur, le clic est transmis au gestionnaire natif');
     expect(true, strpos($pie, 'Highcharts.chart(host') !== false, 'Le camembert utilise Highcharts');
     expect(true, strpos($pie, 'Kraken Test') !== false, 'Le widget conserve son titre');
     expect(true, strpos($pie, 'data-cmd_id="12"') !== false, 'Le widget conserve le bouton actualiser');
+    $eurPart->setIsHistorized(0);
     $mobilePie = $equipment->toHtml('mobile');
     expect(1, preg_match('/<center>\s*<span class="widget-name">.*?<\/span>\s*<div style="padding: 5px;">\s*<style>/s', $mobilePie),
         'Le rendu mobile conserve le bandeau standard et remplace uniquement son contenu');
+    preg_match($chartConfigPattern, $mobilePie, $config);
+    $chart = json_decode($config[1] ?? '', true, 512, JSON_THROW_ON_ERROR);
+    expect(true, $chart['mobile'], 'Sur mobile, un clic ouvre directement la page d’historique');
+    expect(['name' => 'EUR', 'y' => 25, 'showInLegend' => true], $chart['points'][1],
+        'Une commande non historisée reste visible, sans lien vers son historique');
 
-    $eurPart = $equipment->getCmd('info', 'allocation:EUR');
+    $eurPart->setIsHistorized(1);
     $eurPart->setIsVisible(0);
     preg_match($chartConfigPattern, $equipment->toHtml(), $config);
     $chart = json_decode($config[1] ?? '', true, 512, JSON_THROW_ON_ERROR);
     expect(['name' => 'EUR', 'y' => 25, 'showInLegend' => false, 'color' => 'rgba(127,127,127,0.35)'],
-        $chart['points'][1], 'Une part masquée reste grisée dans le graphique');
+        $chart['points'][1], 'Une part masquée reste grisée, sans lien vers son historique');
     $eurPart->setIsVisible(1);
     $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'EUR' => '4000']);
     expect(0, $equipment->widgetRefreshCount, 'À parts inchangées, la tuile n’est pas rechargée');
