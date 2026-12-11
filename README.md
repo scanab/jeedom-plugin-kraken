@@ -5,7 +5,7 @@ Consultez les soldes de votre portefeuille Kraken, estimez sa valeur dans une de
 ## Documentation
 
 - [Guide utilisateur](docs/fr_FR/index.md) : installation, clé API, configuration des équipements, widget et panneau Kraken.
-- Journaux des versions : [stable](docs/fr_FR/changelog.md) et [bêta](docs/fr_FR/changelog_beta.md).
+- [Journal des versions](docs/fr_FR/changelog.md).
 
 ## Test local
 

@@ -110,5 +110,4 @@ Les soldes et les historiques sont des données sensibles. Limitez les droits de
 
 ## Journal des versions
 
-- [Version stable](changelog.md)
-- [Version bêta](changelog_beta.md)
+[Consulter le journal des versions](changelog.md).
