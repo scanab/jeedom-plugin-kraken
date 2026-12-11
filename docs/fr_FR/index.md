@@ -1,0 +1,115 @@
+# Plugin Kraken pour Jeedom
+
+## Introduction
+
+Le plugin Kraken permet de suivre votre portefeuille dans Jeedom, en lecture seule. Il ne passe aucun ordre et ne déplace aucun fonds. Les comptes Futures et les portefeuilles Kraken Wallet en auto-garde ne sont pas pris en charge.
+
+Les trois types d’équipement se configurent dans cet ordre :
+
+| Équipement | Source | Informations affichées |
+| --- | --- | --- |
+| **Portefeuille Kraken** | Clé API Kraken Pro | Solde de chaque actif dans son unité d’origine. |
+| **Valorisation en devise** | Un portefeuille Kraken actif | Valeur de chaque actif et total, dans une même devise ou crypto. |
+| **Répartition en %** | Une valorisation active | Part de chaque actif dans le portefeuille. |
+
+Vous pouvez vous arrêter au portefeuille si vous voulez seulement consulter vos soldes. Par exemple, pour suivre votre portefeuille en euros, créez un portefeuille, puis une valorisation en **EUR**. Ajoutez une répartition si vous voulez voir le poids de chaque actif.
+
+## Installation
+
+- Jeedom **4.4.20** ou ultérieur et PHP avec les extensions **cURL** et **OpenSSL**.
+- Accès HTTPS à `api.kraken.com` ; la valorisation et la répartition nécessitent également un accès au WebSocket sécurisé de Kraken.
+- Pour une installation manuelle, copiez le contenu du dépôt dans le dossier `plugins/kraken` de votre installation Jeedom. Activez ensuite **Kraken** dans **Plugins → Gestion des plugins**.
+
+## Configuration du plugin
+
+Dans **Plugins → Gestion des plugins → Kraken**, la section **Configuration** affiche le numéro de version du plugin, suivi de **(beta)** si Jeedom identifie l’installation comme bêta. L’auteur **scanab** figure dans la section **État**.
+
+Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le panneau desktop** et sauvegardez si vous voulez accéder aux graphiques. Cette option est décochée par défaut. Après avoir rechargé Jeedom, ouvrez **Accueil → Kraken**. Le [panneau Kraken](#panneau-kraken) nécessite une valorisation active et ne déclenche aucun appel à Kraken.
+
+## Onglet Équipement
+
+Ouvrez **Plugins → Organisation → Kraken**, puis cliquez sur **Ajouter**. Donnez un nom à l’équipement, choisissez son **Type d’équipement** et, si nécessaire, son **Objet parent**. Cochez **Activer** pour autoriser les actualisations et **Visible** si vous voulez l’afficher sur le tableau de bord. Dans la liste des équipements, le badge du logo indique le type au survol.
+
+### Portefeuille Kraken
+
+1. Dans Kraken Pro, [créez une clé API dédiée](https://support.kraken.com/fr/articles/how-to-create-an-api-key-on-kraken-pro). Cochez **Interroger les fonds** (**Query Funds**). Si vous comptez aussi valoriser le portefeuille, activez **Interface WebSocket**. N’accordez aucune permission d’ordre, de dépôt ou de retrait.
+2. Dans Jeedom, choisissez le type **Portefeuille Kraken** et renseignez la **Clé API** et le **Secret API**.
+3. Activez l’équipement et sauvegardez. Les soldes apparaissent dans l’onglet **Commandes** après le premier relevé réussi.
+
+Les identifiants sont chiffrés au stockage. Les champs restent vides après la sauvegarde : laissez-les ainsi pour conserver la clé, ou renseignez les deux champs pour la remplacer. Les clés qui exigent un code 2FA à chaque requête API ne sont pas prises en charge ; ne désactivez pas la 2FA de connexion à votre compte.
+
+Les soldes proviennent de l’API REST Balance. Chaque actif a sa propre commande, y compris les variantes renvoyées séparément par Kraken, comme les suffixes `.F`.
+
+### Valorisation en devise
+
+1. Ajoutez un équipement **Valorisation en devise** et choisissez un **Portefeuille source** actif. Il utilise la clé de ce portefeuille, avec la permission **Interface WebSocket** activée.
+2. Sélectionnez une **Unité de valorisation**, par exemple **EUR** ou **BTC**. Les unités proposées dépendent des paires Kraken et des actifs détenus.
+3. Activez et sauvegardez l’équipement. Vous obtenez les commandes **Valeur BTC**, **Valeur ETH**, etc., et la commande **Total** dès la première valorisation complète.
+
+La valorisation utilise les soldes agrégés **Spot + Earn** fournis par Kraken et le dernier cours disponible, hors frais. Le plugin privilégie une paire directe, puis tente une conversion intermédiaire. Un solde déjà exprimé dans l’unité choisie est compté à sa valeur nominale.
+
+Si un cours manque, la commande **Actifs sans cours** indique l’actif concerné. Le plugin ne l’estime pas à zéro : il conserve la dernière estimation si elle existe, ainsi que le dernier total complet. Un portefeuille vide donne un total de zéro. Pour suivre plusieurs unités sans les mélanger dans un même historique, créez une valorisation distincte pour chacune.
+
+### Répartition en %
+
+1. Ajoutez un équipement **Répartition en %** et sélectionnez une **Valorisation source** active. Il n’y a pas de nouvelle clé API à renseigner.
+2. Activez et sauvegardez. Les commandes **Part BTC**, **Part EUR**, etc. indiquent la valeur de chaque actif divisée par le total, en pourcentage.
+
+La répartition relit les soldes à son propre rythme et reprend l’unité de la valorisation source. Si un cours manque, les dernières parts sont conservées. Si le portefeuille est vide, les parts existantes sont remises à zéro.
+
+### Auto-actualisation et ordre des commandes
+
+Chaque équipement a son propre champ **Auto-actualisation**. Laissez-le vide pour actualiser toutes les minutes, ou indiquez une expression cron (par exemple `*/5 * * * *` pour toutes les cinq minutes). Le bouton **?** ouvre l’assistant de Jeedom. La tâche minute `cron` du plugin doit être active ; elle remplace l’ancienne tâche `cron5`. La sauvegarde et la commande **Actualiser** permettent aussi de lancer un relevé sans attendre le cron.
+
+Pour les valorisations et les répartitions, l’option **Trier par valeur décroissante à la sauvegarde** est décochée par défaut. Une fois cochée, les commandes par actif sont triées de la plus grande à la plus petite valeur, à la sauvegarde et à chaque actualisation réussie. **Dernière actualisation réussie** est placée en dernier.
+
+## Onglet Commandes
+
+| Commande | Utilisation |
+| --- | --- |
+| **Actualiser** | Lance un relevé à la demande. |
+| **Dernière actualisation réussie** | Indique quand les données ont été actualisées avec succès pour la dernière fois. |
+| **Commandes de solde** | Affichent la quantité détenue, dans l’unité de chaque actif. |
+| **Valeur …**, **Total** | Affichent la valorisation par actif et le dernier total complet, dans l’unité de la valorisation. |
+| **Actifs sans cours** | Indique les actifs sans conversion disponible, ou **Aucun**. |
+| **Part …** | Affiche la part de chaque actif, en pourcentage. |
+
+Les nouvelles commandes numériques sont **historisées** par défaut. Vous pouvez décocher **Historiser** pour arrêter l’enregistrement de nouvelles valeurs. Les actualisations et mises à jour du plugin ne modifient pas ce réglage sur les commandes existantes. Un actif absent d’un relevé réussi des soldes passe à zéro sans que sa commande soit supprimée.
+
+## Widget de répartition
+
+Sur un équipement **Répartition en %**, cochez **Afficher le camembert de répartition** dans l’onglet **Équipement**, puis sauvegardez. Le graphique en anneau remplace les commandes dans la tuile Jeedom sans changer le bandeau ni les contrôles de la tuile. La légende est triée par poids et les pourcentages s’affichent au survol.
+
+Cliquez sur une part pour ouvrir son historique si sa commande est visible et historisée. Une commande masquée conserve sa part dans l’anneau en gris, mais n’apparaît pas dans la légende. Décochez l’option pour retrouver l’affichage standard sans perdre les commandes ni leur historique.
+
+## Panneau Kraken
+
+Après avoir activé le panneau, ouvrez **Accueil → Kraken** et choisissez une valorisation. Si plusieurs équipements de répartition sont liés à cette valorisation, choisissez aussi la répartition à afficher. Le panneau peut afficher son anneau même si le camembert de la tuile est désactivé.
+
+| Graphique | Lecture |
+| --- | --- |
+| **Répartition actuelle** | Anneau représentant les dernières parts connues. |
+| **Historique de la valeur totale** | Évolution du total dans l’unité choisie. |
+| **Historique de la valeur par actif — aires empilées** | Toutes les valeurs par actif, cumulées. |
+| **Évolution des parts (%) par actif — aires empilées** | Toutes les parts, cumulées. |
+| **Historique de la valeur par actif** et **Évolution des parts (%) par actif** | Choisissez un actif pour lire son historique seul. |
+| **Historique des soldes par actif** | Choisissez un actif pour suivre son solde sans additionner des unités différentes. |
+
+Dans les aires empilées, l’actif le plus important selon sa dernière valeur connue est en bas. Cliquez sur un actif dans la légende pour masquer ou réafficher sa courbe. Masquer un actif ne recalcule pas les pourcentages des autres. Dans les sélecteurs individuels, les actifs sont triés par dernière valeur décroissante, avec la valeur et l’unité entre parenthèses.
+
+Les courbes utilisent les commandes numériques visibles et historisées et la période d’affichage de l’historique configurée dans Jeedom. Les aires conservent la dernière valeur entre deux relevés, mais n’affichent rien avant le premier point connu.
+
+## Dépannage
+
+- **Aucune valorisation dans le panneau** : créez et activez une valorisation, puis vérifiez que votre compte Jeedom dispose du droit de lecture. Sans valorisation accessible, le panneau affiche un message à la place des graphiques.
+- **Pas d’anneau ni d’historique des parts** : activez un équipement **Répartition en %** lié à la valorisation sélectionnée. L’anneau nécessite au moins une part positive.
+- **Historique vide** : vérifiez que la commande est visible et historisée et que la période choisie contient des relevés.
+- **Soldes ou valeurs qui ne changent plus** : vérifiez **Dernière actualisation réussie**, testez **Actualiser** et consultez le journal `kraken`. Les derniers résultats sont conservés si un relevé échoue. Si Kraken rejette la clé ou la signature, corrigez les identifiants ou relancez manuellement **Actualiser** pour reprendre les relevés.
+- **Actualisation différée** : si une actualisation est déjà en cours ou si un équipement source est absent ou désactivé, le cron passe son tour sans répéter d’erreur dans le journal. Rétablissez la source ou attendez la prochaine échéance.
+
+Les soldes et les historiques sont des données sensibles. Limitez les droits de lecture des équipements et des journaux Jeedom.
+
+## Journal des versions
+
+- [Version stable](changelog.md)
+- [Version bêta](changelog_beta.md)

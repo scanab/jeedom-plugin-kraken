@@ -2,12 +2,17 @@
   "id": "kraken",
   "name": "Kraken",
   "pluginVersion": "0.1.0",
+  "author": "scanab",
   "description": {
     "fr_FR": "Consultez les soldes de votre portefeuille Kraken Spot dans Jeedom, en lecture seule."
   },
   "license": "GPL-3.0-or-later",
   "require": "4.4.20",
   "category": "organization",
+  "documentation": "https://github.com/scanab/jeedom-plugin-kraken/blob/main/docs/fr_FR/index.md",
+  "documentation_beta": "https://github.com/scanab/jeedom-plugin-kraken/blob/beta/docs/fr_FR/index.md",
+  "changelog": "https://github.com/scanab/jeedom-plugin-kraken/blob/main/docs/fr_FR/changelog.md",
+  "changelog_beta": "https://github.com/scanab/jeedom-plugin-kraken/blob/beta/docs/fr_FR/changelog_beta.md",
   "display": "krakenPanel",
   "hasDependency": false,
   "hasOwnDeamon": false,
