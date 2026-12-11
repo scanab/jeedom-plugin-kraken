@@ -8,9 +8,11 @@ require_once __DIR__ . '/krakenMarket.class.php';
 
 class kraken extends eqLogic
 {
-    private const BALANCE_PREFIX = 'balance:';
-    private const VALUE_PREFIX = 'valuation:';
-    private const ALLOCATION_PREFIX = 'allocation:';
+    public const BALANCE_PREFIX = 'balance:';
+    public const VALUE_PREFIX = 'valuation:';
+    public const ALLOCATION_PREFIX = 'allocation:';
+    public const VALUATION_TOTAL = 'valuation_total';
+
     private const CREDENTIALS = 'walletCredentials';
     private const DEFAULT_REFRESH_SCHEDULE = '* * * * *';
 
@@ -92,11 +94,14 @@ class kraken extends eqLogic
         $replace['#calledFrom#'] = 'eqLogic';
         $replace['#eqLogic_class#'] = 'eqLogic_layout_default';
         $replace['#class#'] = trim(($replace['#class#'] ?? '') . ' kraken-allocation-widget');
-        $replace['#cmd#'] = $this->renderAllocationPie($replace['#uid#'], $_version);
+        $replace['#cmd#'] = $this->renderAllocationPie(
+            '.eqLogic[data-eqLogic_uid="' . $replace['#uid#'] . '"] .kraken-allocation-chart',
+            $_version
+        );
         return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $_version, 'eqLogic')));
     }
 
-    private function renderAllocationPie(string $uid, string $version): string
+    public function renderAllocationPie(string $selector, string $version = 'dashboard'): string
     {
         $points = [];
         foreach ($this->getCmd('info') as $cmd) {
@@ -141,7 +146,7 @@ class kraken extends eqLogic
         return template_replace([
             '#chartLabel#' => htmlspecialchars(__('Répartition des actifs du portefeuille.', __FILE__), ENT_QUOTES, 'UTF-8'),
             '#chartConfig#' => json_encode([
-                'selector' => '.eqLogic[data-eqLogic_uid="' . $uid . '"] .kraken-allocation-chart',
+                'selector' => $selector,
                 'points' => $points,
                 'seriesName' => __('Répartition', __FILE__),
                 'mobile' => $version === 'mobile',
@@ -398,7 +403,7 @@ class kraken extends eqLogic
             if (!is_finite($total)) {
                 throw new RuntimeException(__('Le total de la valorisation est hors limites.', __FILE__));
             }
-            $totalCmd = $this->ensureCommand('valuation_total', __('Total', __FILE__), 'info', 'numeric', $currency);
+            $totalCmd = $this->ensureCommand(self::VALUATION_TOTAL, __('Total', __FILE__), 'info', 'numeric', $currency);
             $this->updateAssetCommand($totalCmd, $total, $currency);
         }
         $this->updateRefreshDate();

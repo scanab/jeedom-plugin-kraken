@@ -10,6 +10,17 @@ namespace {
         return $message;
     }
 
+    function isConnect() { return $GLOBALS['panelConnected']; }
+    function init($name, $default = '') { return $GLOBALS['panelParams'][$name] ?? $default; }
+    function include_file($folder, $name, $type, $plugin) {}
+
+    class config {
+        public static $panelEnabled;
+        public static function byKey($key, $plugin, $default) {
+            return self::$panelEnabled ?? $default;
+        }
+    }
+
     function getTemplate($folder, $version, $name, $plugin = '') {
         if ($plugin === '' && $folder === 'core' && $name === 'eqLogic') {
             if ($version === 'mobile') {
@@ -73,6 +84,7 @@ namespace {
     class cmd {
         public $id;
         private $logicalId;
+        private $name;
         private $unit;
         private $isHistorized;
         private $isVisible;
@@ -81,6 +93,8 @@ namespace {
         public $value;
 
         public function getId() { return $this->id; }
+        public function setName($name) { $this->name = $name; }
+        public function getName() { return $this->name; }
         public function setLogicalId($id) { $this->logicalId = $id; }
         public function getLogicalId() { return $this->logicalId; }
         public function setUnite($unit) { $this->unit = $unit; }
@@ -92,6 +106,7 @@ namespace {
         public function getCache($key) { return $key === 'value' ? $this->value : null; }
         public function setType($type) { $this->type = $type; }
         public function setSubType($subType) { $this->subType = $subType; }
+        public function getSubType() { return $this->subType; }
         public function event($value) { $this->value = $value; }
         public function __call($method, $args) {
             if ($method !== 'save' && strpos($method, 'set') !== 0) {
@@ -442,6 +457,7 @@ namespace Jeedom\Kraken {
     $equipment = new class extends \kraken {
         public $id = 1;
         public $enabled = false;
+        public $canRead = true;
         public $config = [];
         public $display = [];
         public $status = [];
@@ -452,6 +468,7 @@ namespace Jeedom\Kraken {
 
         public function getId() { return $this->id; }
         public function getIsEnable() { return $this->enabled; }
+        public function hasRight($right) { return $this->canRead; }
         public function getConfiguration($key) { return $this->config[$key] ?? ''; }
         public function setConfiguration($key, $value) { $this->config[$key] = $value; }
         public function getDisplay($key) { return $this->display[$key] ?? ''; }
@@ -737,6 +754,53 @@ namespace Jeedom\Kraken {
         return $allocation->getCmd('info', 'allocation:' . $asset)->value;
     }, ['DOT', 'ETH', 'SOL']);
     expect(true, abs(array_sum($parts) - 100.0) < 0.000001, 'Le cron calcule les parts sur le relevé partagé');
+
+    $renderPanel = static function (array $params = []): string {
+        $GLOBALS['panelParams'] = $params;
+        ob_start();
+        try {
+            require __DIR__ . '/../desktop/php/krakenPanel.php';
+            return ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+    };
+    $GLOBALS['panelConnected'] = false;
+    try {
+        $renderPanel();
+        throw new \LogicException('Un visiteur non connecté ne doit pas voir le panneau.');
+    } catch (\Exception $e) {
+        expect(true, strpos($e->getMessage(), '401') !== false, 'Le panneau exige une session Jeedom');
+    }
+    $GLOBALS['panelConnected'] = true;
+    expect(false, strpos($renderPanel(), 'data-history=') !== false, 'Le panneau ne charge pas de graphique sans activation');
+    \config::$panelEnabled = true;
+    $valuationA->config['walletId'] = '5';
+    $valuationA->getCmd('info', 'valuation_total')->id = 101;
+    $valuationA->getCmd('info', 'valuation:DOT')->id = 102;
+    $valuationA->getCmd('info', 'valuation:ETH')->id = 105;
+    $valuationA->getCmd('info', 'valuation:SOL')->setIsHistorized(0);
+    $wallet->getCmd('info', 'balance:BTC')->id = 103;
+    $allocation->getCmd('info', 'allocation:DOT')->id = 104;
+    $allocation->getCmd('info', 'allocation:ETH')->setIsVisible(0);
+    $allocation->getCmd('info', 'allocation:SOL')->setIsHistorized(0);
+    $valuationB->canRead = false;
+    $panel = $renderPanel(['valuation' => '3']);
+    preg_match_all('/<section[^>]*data-history="([^"]+)"[^>]*>(.*?)<\/section>/s', $panel, $sections, PREG_SET_ORDER);
+    $panelCommands = [];
+    foreach ($sections as [, $key, $content]) {
+        preg_match_all('/value="([0-9]+)"/', $content, $matches);
+        $panelCommands[$key] = $matches[1];
+    }
+    expect(['total' => ['101'], 'values' => ['102', '105'], 'shares' => ['104'], 'balances' => ['103']],
+        $panelCommands, 'Les courbes utilisent les commandes visibles et historisées des équipements liés');
+    expect(true, strpos($panel, '"selector":"#krakenPanelAllocation .kraken-allocation-chart"') !== false,
+        'Le panneau affiche l’anneau même si le widget de l’équipement est désactivé');
+    expect(false, strpos($panel, '<option value="4"') !== false, 'Une valorisation sans droit de lecture est omise');
+    $wallet->canRead = false;
+    expect(true, strpos($renderPanel(), 'Le portefeuille source est indisponible.') !== false,
+        'La lecture de la valorisation ne donne pas accès aux soldes du portefeuille source');
+    expect(2, count($requests), 'Consulter le panneau ne lance aucun appel à Kraken');
 
     echo "Tests Kraken OK.\n";
 }

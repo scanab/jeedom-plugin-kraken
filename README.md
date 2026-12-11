@@ -44,6 +44,14 @@ La répartition relit les soldes selon son propre horaire et utilise l’unité 
 
 Dans l’onglet **Équipement**, cochez **Afficher le camembert de répartition** et sauvegardez pour remplacer uniquement la zone des commandes de la tuile Jeedom par un graphique en anneau Highcharts. Le bandeau et les commandes de tuile standard Jeedom sont conservés. La légende est triée par poids ; les pourcentages sont visibles au survol et dans la légende. Cliquez sur une part pour ouvrir son graphique d’historique si sa commande est visible et que l’option **Historiser** est cochée. Décochez l’option du camembert pour retrouver l’affichage standard ; les commandes et leur historique sont conservés. Le graphique se met à jour quand les parts changent. Les actifs dont la commande est masquée apparaissent en gris dans le graphique et sont omis de la légende.
 
+## Panneau Kraken sur ordinateur
+
+Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le panneau desktop** et sauvegardez. Rechargez Jeedom pour retrouver **Kraken** dans le menu **Accueil**. Le panneau est désactivé par défaut et ne déclenche aucun appel à Kraken.
+
+Choisissez une valorisation active. Le panneau affiche l’historique de son total et de la valeur par actif, ainsi que l’historique des soldes de son portefeuille source. Pour afficher l’anneau et l’évolution des parts, liez un équipement **Répartition en %** actif à cette valorisation. Si plusieurs répartitions sont disponibles, choisissez celle à afficher. Il n’est pas nécessaire d’activer le camembert de la tuile.
+
+Les courbes par actif ont chacune leur sélecteur. Elles utilisent les commandes visibles et historisées ainsi que la période d’affichage de l’historique configurée dans Jeedom. Les équipements auxquels vous n’avez pas accès ne figurent pas dans le panneau.
+
 ## Test local
 
 Le contenu du graphique est défini dans [allocationPie.html](core/template/dashboard/allocationPie.html), commun aux tuiles Jeedom sur ordinateur et sur mobile.
