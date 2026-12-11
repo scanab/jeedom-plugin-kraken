@@ -5,6 +5,7 @@ if (!isConnect('admin')) {
 $plugin = plugin::byId('kraken');
 sendVarToJS('eqType', $plugin->getId());
 $equipments = eqLogic::byType($plugin->getId());
+include_file('desktop', 'kraken', 'css', 'kraken');
 ?>
 
 <div class="row row-overflow">
@@ -21,8 +22,24 @@ $equipments = eqLogic::byType($plugin->getId());
         <legend><i class="fas fa-wallet"></i> {{Mes équipements Kraken}}</legend>
         <div class="eqLogicThumbnailContainer">
             <?php foreach ($equipments as $equipment) { ?>
-                <div class="eqLogicDisplayCard cursor <?= $equipment->getIsEnable() ? '' : 'disableCard' ?>" data-eqLogic_id="<?= (int) $equipment->getId() ?>">
+                <?php
+                if ($equipment->isWallet()) {
+                    $badge = ['wallet', 'wallet', __('Portefeuille Kraken', __FILE__)];
+                } elseif ($equipment->isValuation()) {
+                    $badge = ['valuation', 'chart-line', __('Valorisation en devise', __FILE__)];
+                } elseif ($equipment->isAllocation()) {
+                    $badge = ['allocation', 'percent', __('Répartition en %', __FILE__)];
+                } else {
+                    $badge = null;
+                }
+                ?>
+                <div class="eqLogicDisplayCard cursor kraken-equipment-card<?= $badge === null ? '' : ' kraken-equipment-card-' . $badge[0] ?> <?= $equipment->getIsEnable() ? '' : 'disableCard' ?>" data-eqLogic_id="<?= (int) $equipment->getId() ?>">
                     <img src="<?= htmlspecialchars($equipment->getImage(), ENT_QUOTES, 'UTF-8') ?>" alt="">
+                    <?php if ($badge !== null) { ?>
+                        <span class="kraken-equipment-type-badge" title="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>" aria-label="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>">
+                            <i class="fas fa-<?= $badge[1] ?>" aria-hidden="true"></i>
+                        </span>
+                    <?php } ?>
                     <br><span class="name"><?= htmlspecialchars($equipment->getName(), ENT_QUOTES, 'UTF-8') ?></span>
                 </div>
             <?php } ?>
