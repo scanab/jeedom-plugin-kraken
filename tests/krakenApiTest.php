@@ -798,7 +798,11 @@ namespace Jeedom\Kraken {
     foreach ($sections as [, $key, $content]) {
         preg_match_all('/value="([0-9]+)"/', $content, $matches);
         $panelCommands[$key] = $matches[1];
+        if (in_array($key, ['values', 'shares'], true)) {
+            expect(false, strpos($content, '<select') !== false, 'Les aires empilées chargent tous les actifs sans sélecteur');
+        }
     }
+    expect(2, substr_count($panel, 'data-history-stacked'), 'Seuls les historiques de valeur et de parts sont empilés');
     expect(['total' => ['101'], 'values' => ['102', '105'], 'shares' => ['104'], 'balances' => ['103']],
         $panelCommands, 'Les courbes utilisent les commandes visibles et historisées des équipements liés');
     expect(true, strpos($panel, '"selector":"#krakenPanelAllocation .kraken-allocation-chart"') !== false,

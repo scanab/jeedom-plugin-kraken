@@ -105,7 +105,7 @@ $escape = static function (string $text): string {
             </div>
         </section>
         <?php foreach ($charts as $key => [$title, $commands]) { ?>
-            <section class="col-xs-12 col-md-6" data-history="<?= $key ?>" aria-labelledby="kraken-panel-<?= $key ?>">
+            <section class="col-xs-12 col-md-6" data-history="<?= $key ?>" <?= in_array($key, ['values', 'shares'], true) ? 'data-history-stacked' : '' ?> aria-labelledby="kraken-panel-<?= $key ?>">
                 <h3 id="kraken-panel-<?= $key ?>"><?= $title ?></h3>
                 <div class="panel panel-default">
                     <div class="panel-body">
@@ -118,8 +118,10 @@ $escape = static function (string $text): string {
                                 <p>{{Aucune commande visible et historisée pour ce graphique.}}</p>
                             <?php } ?>
                         <?php } else { ?>
-                            <?php if ($key === 'total') { ?>
-                                <input type="hidden" value="<?= array_key_first($commands) ?>" data-history-command>
+                            <?php if (in_array($key, ['total', 'values', 'shares'], true)) { ?>
+                                <?php foreach ($commands as $id => $name) { ?>
+                                    <input type="hidden" value="<?= $id ?>" data-history-command>
+                                <?php } ?>
                             <?php } else { ?>
                                 <label for="kraken-panel-<?= $key ?>-asset">{{Actif}}</label>
                                 <select id="kraken-panel-<?= $key ?>-asset" class="form-control input-sm" data-history-command>

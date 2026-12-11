@@ -50,10 +50,14 @@ Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le pannea
 
 Choisissez une valorisation active. Le panneau affiche l’historique de son total et de la valeur par actif, ainsi que l’historique des soldes de son portefeuille source. Pour afficher l’anneau et l’évolution des parts, liez un équipement **Répartition en %** actif à cette valorisation. Si plusieurs répartitions sont disponibles, choisissez celle à afficher. Il n’est pas nécessaire d’activer le camembert de la tuile.
 
-Les courbes par actif ont chacune leur sélecteur. Elles utilisent les commandes visibles et historisées ainsi que la période d’affichage de l’historique configurée dans Jeedom. Les équipements auxquels vous n’avez pas accès ne figurent pas dans le panneau.
+Les historiques de valeur et de parts affichent tous les actifs en aires empilées, classées par leur dernière valeur connue : la plus importante est en bas. Cliquez sur un actif dans la légende pour masquer ou réafficher sa courbe. Les parts restent exprimées en pourcentage du portefeuille, sans renormalisation des actifs restants. L’historique des soldes conserve un sélecteur d’actif pour ne pas additionner des unités différentes.
+
+Les courbes utilisent les commandes visibles et historisées ainsi que la période d’affichage de l’historique configurée dans Jeedom. Les valeurs sont maintenues entre deux relevés pour aligner les historiques ; aucune valeur n’est inventée avant le premier relevé disponible. Les équipements auxquels vous n’avez pas accès ne figurent pas dans le panneau.
 
 ## Test local
 
 Le contenu du graphique est défini dans [allocationPie.html](core/template/dashboard/allocationPie.html), commun aux tuiles Jeedom sur ordinateur et sur mobile.
 
 Lancez `php -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php tests/krakenApiTest.php` avec les extensions cURL, OpenSSL, pcntl et sockets. L’autoloader charge le moteur cron de Jeedom ; le transport est simulé, sans connexion à Kraken.
+
+Les courbes du panneau sont testées sans dépendance supplémentaire avec `node --test tests/krakenPanelTest.js`.
