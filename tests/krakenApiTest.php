@@ -10,6 +10,14 @@ namespace {
         return $message;
     }
 
+    function getTemplate($folder, $version, $name, $plugin) {
+        return file_get_contents(__DIR__ . '/../' . $folder . '/template/' . $version . '/' . $name . '.html');
+    }
+
+    function template_replace($replace, $template) {
+        return strtr($template, $replace);
+    }
+
     class eqLogic {
         public static $equipments = [];
 
@@ -22,11 +30,27 @@ namespace {
         public static function byId($id) {
             return self::$equipments[$id] ?? null;
         }
+
+        public function toHtml($_version = 'dashboard') {
+            return '<div class="cmds">Commandes standard</div>';
+        }
+
+        public function preToHtml($_version = 'dashboard') {
+            return [
+                '#version#' => $_version, '#uid#' => 'eqLogic1_preview', '#width#' => '230px', '#height#' => 'auto',
+                '#style#' => '', '#refresh_id#' => '12', '#name_display#' => 'Kraken Test',
+            ];
+        }
+
+        public function postToHtml($_version, $_html) {
+            return $_html;
+        }
     }
 
     class jeedom {
         public static $tmpFolder;
         public static function getTmpFolder($plugin) { return self::$tmpFolder; }
+        public static function versionAlias($version) { return $version; }
     }
 
     class utils {
@@ -37,6 +61,7 @@ namespace {
         private $logicalId;
         private $unit;
         private $isHistorized;
+        private $isVisible;
         public $type;
         public $subType;
         public $value;
@@ -47,6 +72,9 @@ namespace {
         public function getUnite() { return $this->unit; }
         public function setIsHistorized($value) { $this->isHistorized = $value; }
         public function getIsHistorized() { return $this->isHistorized; }
+        public function setIsVisible($value) { $this->isVisible = $value; }
+        public function getIsVisible() { return $this->isVisible; }
+        public function getCache($key) { return $key === 'value' ? $this->value : null; }
         public function setType($type) { $this->type = $type; }
         public function setSubType($subType) { $this->subType = $subType; }
         public function event($value) { $this->value = $value; }
@@ -400,8 +428,10 @@ namespace Jeedom\Kraken {
         public $id = 1;
         public $enabled = false;
         public $config = [];
+        public $display = [];
         public $status = [];
         public $refreshCount = 0;
+        public $widgetRefreshCount = 0;
         public $failure = null;
         public $commands = [];
 
@@ -409,15 +439,27 @@ namespace Jeedom\Kraken {
         public function getIsEnable() { return $this->enabled; }
         public function getConfiguration($key) { return $this->config[$key] ?? ''; }
         public function setConfiguration($key, $value) { $this->config[$key] = $value; }
+        public function getDisplay($key) { return $this->display[$key] ?? ''; }
         public function getStatus($key) { return $this->status[$key] ?? ''; }
         public function setStatus($key, $value) { $this->status[$key] = $value; }
         public function getHumanName() { return 'Kraken Test'; }
-        public function getCmd($type, $id = null) { return $id === null ? $this->commands : ($this->commands[$id] ?? null); }
+        public function getCmd($type, $id = null, $visible = null) {
+            if ($id !== null) {
+                return $this->commands[$id] ?? null;
+            }
+            return array_filter($this->commands, static function ($cmd) use ($type, $visible) {
+                return $cmd->type === $type && (!$visible || $cmd->getIsVisible());
+            });
+        }
 
         public function checkAndUpdateCmd($cmd, $value) {
+            $changed = $cmd->value !== $value;
             $this->commands[$cmd->getLogicalId()] = $cmd;
             $cmd->event($value);
+            return $changed;
         }
+
+        public function refreshWidget() { $this->widgetRefreshCount++; }
 
         public function refresh(): void {
             $this->refreshCount++;
@@ -527,6 +569,29 @@ namespace Jeedom\Kraken {
         $equipment->getCmd('info', 'allocation:EUR')->getUnite(),
     ], 'Les parts incluent les devises et totalisent 100 %');
     expect(1, $equipment->getCmd('info', 'allocation:BTC')->getIsHistorized(), 'Une nouvelle part est historisée par défaut');
+    $standardWidget = $equipment->toHtml();
+    expect(true, strpos($standardWidget, 'Commandes standard') !== false, 'Le camembert est désactivé par défaut');
+
+    $equipment->display['allocationPie'] = '1';
+    $pie = $equipment->toHtml();
+    expect(true, strpos($pie, 'Commandes standard') === false
+        && strpos($pie, '<svg viewBox="0 0 100 100"') !== false
+        && strpos($pie, 'stroke-dasharray="75.00000000 100"') !== false
+        && strpos($pie, 'BTC : 75,00 %') !== false
+        && strpos($pie, 'EUR : 25,00 %') !== false
+        && strpos($pie, 'Kraken Test') !== false
+        && strpos($pie, 'data-cmd_id="12"') !== false, 'Le widget remplace les commandes et garde le titre et l’actualisation');
+
+    $eurPart = $equipment->getCmd('info', 'allocation:EUR');
+    $eurPart->setIsVisible(0);
+    $pie = $equipment->toHtml();
+    expect(true, strpos($pie, 'EUR :') === false
+        && substr_count($pie, 'stroke-dasharray=') === 1
+        && strpos($pie, 'stroke-dasharray="75.00000000 100"') !== false, 'Une part masquée ne change pas l’angle de la part restante');
+    $eurPart->setIsVisible(1);
+    $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'EUR' => '4000']);
+    expect(0, $equipment->widgetRefreshCount, 'À parts inchangées, la tuile n’est pas rechargée');
+
     try {
         $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'ZERO' => '1']);
         throw new \LogicException('Une répartition incomplète doit être refusée.');
@@ -535,6 +600,10 @@ namespace Jeedom\Kraken {
     }
     $refreshAllocation->invoke($equipment, []);
     expect('0', $equipment->getCmd('info', 'allocation:BTC')->value, 'Un portefeuille vide remet les parts à zéro');
+    expect(1, $equipment->widgetRefreshCount, 'Une variation des parts rafraîchit le camembert');
+    expect(true, strpos($equipment->toHtml(), 'Aucune part positive à afficher.') !== false, 'Le camembert affiche un état vide sans part positive');
+    $equipment->display['allocationPie'] = '0';
+    expect($standardWidget, $equipment->toHtml(), 'Désactiver le camembert rétablit le widget standard');
     $equipment->config['valuationId'] = '999';
     try {
         $equipment->preSave();

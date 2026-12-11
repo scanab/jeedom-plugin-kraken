@@ -10,6 +10,7 @@ class kraken extends eqLogic
 {
     private const BALANCE_PREFIX = 'balance:';
     private const VALUE_PREFIX = 'valuation:';
+    private const ALLOCATION_PREFIX = 'allocation:';
     private const CREDENTIALS = 'walletCredentials';
     private const DEFAULT_REFRESH_SCHEDULE = '* * * * *';
 
@@ -70,6 +71,77 @@ class kraken extends eqLogic
     {
         return $this->getConfiguration('equipmentType') === 'wallet'
             || ($this->getConfiguration('equipmentType') === '' && $this->getConfiguration(self::CREDENTIALS) !== '');
+    }
+
+    private function hasAllocationPie(): bool
+    {
+        return $this->isAllocation() && $this->getDisplay('allocationPie') == 1;
+    }
+
+    public function toHtml($_version = 'dashboard')
+    {
+        if (!$this->hasAllocationPie()) {
+            return parent::toHtml($_version);
+        }
+        $replace = $this->preToHtml($_version);
+        if (!is_array($replace)) {
+            return $replace;
+        }
+
+        $_version = jeedom::versionAlias($_version);
+        $mobile = $_version === 'mobile';
+        $replace['#tileSize#'] = $mobile ? '' : 'width:' . $replace['#width#'] . ';height:' . $replace['#height#'] . ';';
+        $replace['#nameClass#'] = $mobile ? '' : 'reportModeVisible';
+        $replace['#nameLinkHidden#'] = $mobile ? 'hidden' : '';
+        $replace['#refreshHidden#'] = $replace['#refresh_id#'] === '' ? 'hidden' : '';
+        $replace['#refreshLabel#'] = htmlspecialchars(__('Actualiser', __FILE__), ENT_QUOTES, 'UTF-8');
+        $replace['#pie#'] = $this->renderAllocationPie();
+        return $this->postToHtml($_version, template_replace($replace, getTemplate('core', 'dashboard', 'allocationPie', 'kraken')));
+    }
+
+    private function renderAllocationPie(): string
+    {
+        $sectors = '';
+        $legend = '';
+        $end = 0.0;
+        $index = 0;
+        foreach ($this->getCmd('info', null, true) as $cmd) {
+            $logicalId = $cmd->getLogicalId();
+            if (strpos($logicalId, self::ALLOCATION_PREFIX) !== 0) {
+                continue;
+            }
+            $value = $cmd->getCache('value');
+            if (!is_numeric($value)) {
+                continue;
+            }
+            $share = (float) $value;
+            if (!($share > 0.0 && $share <= 100.0)) {
+                continue;
+            }
+
+            $color = 'hsl(' . ($index++ * 137 % 360) . ', 65%, 52%)';
+            $start = $end;
+            $end = min(100.0, $start + $share);
+            $sectors .= sprintf(
+                '<circle cx="50" cy="50" r="25" pathLength="100" stroke="%s" stroke-dasharray="%.8F 100" stroke-dashoffset="%.8F"/>',
+                $color,
+                $end - $start,
+                -$start
+            );
+            $asset = htmlspecialchars(substr($logicalId, strlen(self::ALLOCATION_PREFIX)), ENT_QUOTES, 'UTF-8');
+            $percent = $share < 0.01 ? '&lt; 0,01' : number_format($share, 2, ',', '');
+            $legend .= '<li><span aria-hidden="true" style="color:' . $color . '">&#9679;</span> ' . $asset . ' : ' . $percent . ' %</li>';
+        }
+        if ($sectors === '') {
+            return '<p class="kraken-allocation-pie">' . __('Aucune part positive à afficher.', __FILE__) . '</p>';
+        }
+
+        return '<figure class="kraken-allocation-pie" style="display:flex;flex:1;min-height:0;flex-direction:column;margin:0;padding:4px;overflow:hidden;box-sizing:border-box">'
+            . '<svg viewBox="0 0 100 100" aria-hidden="true" style="display:block;width:100%;min-height:0;flex:1 1 auto">'
+            . '<circle cx="50" cy="50" r="50" fill="gray" opacity="0.25"/>'
+            . '<g fill="none" stroke-width="50" transform="rotate(-90 50 50)">' . $sectors . '</g></svg>'
+            . '<ul style="display:flex;flex-wrap:wrap;flex-shrink:0;justify-content:center;gap:2px 8px;list-style:none;max-height:35%;overflow:auto;padding:0;margin:4px 0 0">'
+            . $legend . '</ul></figure>';
     }
 
     private function isRefreshDue(DateTimeImmutable $now): bool
@@ -215,8 +287,11 @@ class kraken extends eqLogic
         foreach ($values as $asset => $value) {
             $percentages[$asset] = $total > 0 ? ($value / $total) * 100 : 0.0;
         }
-        $this->updateAssetCommands('allocation:', __('Part', __FILE__), $percentages, '%');
+        $changed = $this->updateAssetCommands(self::ALLOCATION_PREFIX, __('Part', __FILE__), $percentages, '%');
         $this->updateRefreshDate();
+        if ($changed && $this->hasAllocationPie()) {
+            $this->refreshWidget();
+        }
     }
 
     private function getSourceWallet(): self
@@ -322,7 +397,7 @@ class kraken extends eqLogic
         $this->updateRefreshDate();
     }
 
-    private function updateAssetCommands(string $prefix, string $label, array $values, ?string $currency = null, array $unpriced = []): void
+    private function updateAssetCommands(string $prefix, string $label, array $values, ?string $currency = null, array $unpriced = []): bool
     {
         $existing = [];
         foreach ($this->getCmd('info') as $cmd) {
@@ -332,6 +407,7 @@ class kraken extends eqLogic
             }
         }
 
+        $changed = false;
         foreach ($values as $asset => $amount) {
             $cmd = $existing[$asset] ?? $this->ensureCommand(
                 $prefix . $asset,
@@ -340,23 +416,24 @@ class kraken extends eqLogic
                 'numeric',
                 $currency ?? (string) $asset
             );
-            $this->updateAssetCommand($cmd, $amount, $currency);
+            $changed = $this->updateAssetCommand($cmd, $amount, $currency) || $changed;
             unset($existing[$asset]);
         }
         foreach (array_diff_key($existing, $unpriced) as $cmd) {
-            $this->updateAssetCommand($cmd, '0', $currency);
+            $changed = $this->updateAssetCommand($cmd, '0', $currency) || $changed;
         }
+        return $changed;
     }
 
-    private function updateAssetCommand(krakenCmd $cmd, $amount, ?string $currency): void
+    private function updateAssetCommand(krakenCmd $cmd, $amount, ?string $currency): bool
     {
         if ($currency !== null && $cmd->getUnite() !== $currency) {
             $cmd->setUnite($currency);
             $cmd->save();
             $cmd->event($amount);
-        } else {
-            $this->checkAndUpdateCmd($cmd, $amount);
+            return true;
         }
+        return $this->checkAndUpdateCmd($cmd, $amount);
     }
 
     private function updateRefreshDate(): void

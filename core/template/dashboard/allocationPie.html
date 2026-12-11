@@ -1,0 +1,18 @@
+<div class="eqLogic eqLogic-widget eqLogic_layout_default text-center allowResize #class# #category#" data-eqType="#eqType#" data-eqLogic_id="#id#" data-eqLogic_uid="#uid#" data-version="#version#" data-translate-category="#translate_category#" data-category="#category#" data-tags="#tags#" style="#tileSize##style#">
+  <div style="display:flex;flex-direction:column;height:100%">
+    <div class="widget-name" style="flex-shrink:0">
+      <span title="#alert_name#"><i class="#alert_icon#"></i></span>
+      <button type="button" class="cmd refresh pull-right cursor" data-cmd_id="#refresh_id#" aria-label="#refreshLabel#" title="#refreshLabel#" #refreshHidden# style="color:inherit;background:none;border:0;pointer-events:auto">
+        <i class="fas fa-sync" aria-hidden="true"></i>
+      </button>
+      <span class="#nameClass#">#name_display# <span class="object_name">#object_name#</span></span>
+      <a href="#eqLink#" class="reportModeHidden" #nameLinkHidden#>#name_display# <span class="object_name">#object_name#</span></a>
+    </div>
+    #pie#
+  </div>
+  <script>
+    document.querySelector('.eqLogic[data-eqLogic_uid="#uid#"] .refresh:not([hidden])')?.addEventListener('click', function () {
+      jeedom.cmd.execute({ id: this.dataset.cmd_id })
+    })
+  </script>
+</div>

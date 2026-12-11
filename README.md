@@ -42,6 +42,8 @@ Créez un équipement **Répartition en %** et choisissez une **Valorisation sou
 
 La répartition relit les soldes selon son propre horaire et utilise l’unité configurée sur la valorisation source. Si un actif n’a pas de cours, les derniers pourcentages sont conservés et une erreur est signalée. Un portefeuille vide remet les parts existantes à zéro.
 
+Dans l’onglet **Équipement**, cochez **Afficher le camembert de répartition** et sauvegardez pour remplacer l’affichage standard de la tuile Jeedom par le graphique et sa légende. Le titre et le bouton **Actualiser** restent disponibles. Décochez l’option pour retrouver l’affichage standard ; les commandes et leur historique sont conservés. Le graphique se met à jour quand les parts changent. Il affiche les parts visibles non nulles ; les parts masquées restent grises, sans modifier les pourcentages des autres actifs.
+
 ## Test local
 
 Lancez `php -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php tests/krakenApiTest.php` avec les extensions cURL, OpenSSL, pcntl et sockets. L’autoloader charge le moteur cron de Jeedom ; le transport est simulé, sans connexion à Kraken.

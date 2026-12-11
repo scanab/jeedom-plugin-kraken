@@ -160,6 +160,16 @@ $equipments = eqLogic::byType($plugin->getId());
                                 <p class="help-block">{{Crée une commande en pourcentage par actif selon l’unité de la valorisation choisie.}}</p>
                             </div>
                         </div>
+                        <div class="form-group">
+                            <label class="col-sm-4 control-label" for="krakenAllocationPie">{{Widget}}</label>
+                            <div class="col-sm-7">
+                                <label class="checkbox-inline">
+                                    <input id="krakenAllocationPie" type="checkbox" class="eqLogicAttr" data-l1key="display" data-l2key="allocationPie">
+                                    {{Afficher le camembert de répartition}}
+                                </label>
+                                <p class="help-block">{{Remplace l’affichage standard de la tuile par le camembert.}}</p>
+                            </div>
+                        </div>
                     </fieldset>
                 </form>
             </div>
