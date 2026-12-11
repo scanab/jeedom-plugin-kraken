@@ -7,7 +7,7 @@
   },
   "license": "GPL-3.0-or-later",
   "require": "4.4.20",
-  "category": "monitoring",
+  "category": "organization",
   "hasDependency": false,
   "hasOwnDeamon": false,
   "language": ["fr_FR"]

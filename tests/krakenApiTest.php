@@ -13,6 +13,7 @@ namespace {
 
 namespace Jeedom\Kraken {
     require_once __DIR__ . '/../core/class/krakenApi.class.php';
+    require_once __DIR__ . '/../core/class/krakenMarket.class.php';
 
     // Remplace le transport cURL : aucun appel réseau, aucune clé réelle.
     function curl_init($url) {
@@ -84,6 +85,38 @@ namespace Jeedom\Kraken {
             expect(true, strpos($e->getMessage(), $message) !== false, 'Message de l’erreur');
         }
     }
+
+    $GLOBALS['status'] = 200;
+    $GLOBALS['reply'] = '{"error":[],"result":{"BTC/EUR":{"c":"25000"}}}';
+    try {
+        Market::valueHoldings(['BTC' => '0.5'], 'EUR');
+        throw new \LogicException('Un ticker mal formé ne doit pas produire de valorisation.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'aucun cours valide') !== false, 'Cours invalides signalés');
+    }
+
+    $GLOBALS['reply'] = json_encode(['error' => [], 'result' => [
+        'BTC/EUR' => ['c' => ['24000', '1']],
+        'BTC/USD' => ['c' => ['26000', '1']],
+        'ETH/USD' => ['c' => ['1600', '1']],
+        'EUR/USD' => ['c' => ['1.25', '1']],
+        'USD/JPY' => ['c' => ['150', '1']],
+        'ZERO/EUR' => ['c' => ['0', '1']],
+    ]]);
+    $holdings = ['BTC' => '0.5', 'BTC.F' => '0.125', 'ETH.B' => '0.25', 'USD' => '100', 'BTC2' => '0', 'ZERO' => '3'];
+    expect(
+        [['BTC' => 15000.0, 'ETH' => 320.0], ['ZERO' => true]],
+        Market::valueHoldings($holdings, 'EUR'),
+        'Paire directe préférée, conversion USD/EUR inversée, Earn regroupé et cours manquant signalé'
+    );
+    expect(
+        [['BTC' => 2437500.0, 'ETH' => 60000.0], ['ZERO' => true]],
+        Market::valueHoldings($holdings, 'JPY'),
+        'La devise choisie change réellement les valeurs numériques'
+    );
+    expect('https://api.kraken.com/0/public/Ticker?assetVersion=1', $GLOBALS['requestUrl'], 'Endpoint public de valorisation');
+    expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Aucun identifiant envoyé à l’API publique');
+    expect([[], []], Market::valueHoldings(['EUR' => '25', 'BTC' => '0'], 'EUR'), 'Aucune crypto détenue');
 
     echo "Tests Kraken OK.\n";
 }

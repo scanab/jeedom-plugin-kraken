@@ -4,7 +4,7 @@ if (!isConnect('admin')) {
 }
 $plugin = plugin::byId('kraken');
 sendVarToJS('eqType', $plugin->getId());
-$wallets = eqLogic::byType($plugin->getId());
+$equipments = eqLogic::byType($plugin->getId());
 ?>
 
 <div class="row row-overflow">
@@ -18,12 +18,12 @@ $wallets = eqLogic::byType($plugin->getId());
                 <i class="fas fa-wrench"></i><br><span>{{Configuration}}</span>
             </div>
         </div>
-        <legend><i class="fas fa-wallet"></i> {{Mes portefeuilles Kraken}}</legend>
+        <legend><i class="fas fa-wallet"></i> {{Mes équipements Kraken}}</legend>
         <div class="eqLogicThumbnailContainer">
-            <?php foreach ($wallets as $wallet) { ?>
-                <div class="eqLogicDisplayCard cursor <?= $wallet->getIsEnable() ? '' : 'disableCard' ?>" data-eqLogic_id="<?= (int) $wallet->getId() ?>">
-                    <img src="<?= htmlspecialchars($wallet->getImage(), ENT_QUOTES, 'UTF-8') ?>" alt="">
-                    <br><span class="name"><?= htmlspecialchars($wallet->getName(), ENT_QUOTES, 'UTF-8') ?></span>
+            <?php foreach ($equipments as $equipment) { ?>
+                <div class="eqLogicDisplayCard cursor <?= $equipment->getIsEnable() ? '' : 'disableCard' ?>" data-eqLogic_id="<?= (int) $equipment->getId() ?>">
+                    <img src="<?= htmlspecialchars($equipment->getImage(), ENT_QUOTES, 'UTF-8') ?>" alt="">
+                    <br><span class="name"><?= htmlspecialchars($equipment->getName(), ENT_QUOTES, 'UTF-8') ?></span>
                 </div>
             <?php } ?>
         </div>
@@ -54,6 +54,15 @@ $wallets = eqLogic::byType($plugin->getId());
                             </div>
                         </div>
                         <div class="form-group">
+                            <label class="col-sm-4 control-label" for="krakenEquipmentType">{{Type d’équipement}}</label>
+                            <div class="col-sm-7">
+                                <select id="krakenEquipmentType" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="equipmentType">
+                                    <option value="">{{Portefeuille Kraken}}</option>
+                                    <option value="valuation">{{Valorisation en devise}}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
                             <label class="col-sm-4 control-label" for="krakenObject">{{Objet parent}}</label>
                             <div class="col-sm-7">
                                 <select id="krakenObject" class="eqLogicAttr form-control" data-l1key="object_id">
@@ -72,7 +81,7 @@ $wallets = eqLogic::byType($plugin->getId());
                             </div>
                         </div>
                     </fieldset>
-                    <fieldset class="col-lg-6">
+                    <fieldset class="col-lg-6" id="krakenCredentials">
                         <legend>{{Identifiants Kraken}}</legend>
                         <div class="form-group">
                             <label class="col-sm-4 control-label" for="krakenApiKey">{{Clé API}}</label>
@@ -88,10 +97,38 @@ $wallets = eqLogic::byType($plugin->getId());
                             </div>
                         </div>
                     </fieldset>
+                    <fieldset class="col-lg-6" id="krakenValuation" hidden>
+                        <legend>{{Valorisation du portefeuille}}</legend>
+                        <div class="form-group">
+                            <label class="col-sm-4 control-label" for="krakenWallet">{{Portefeuille source}}</label>
+                            <div class="col-sm-7">
+                                <select id="krakenWallet" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="walletId">
+                                    <option value="">{{Sélectionner un portefeuille}}</option>
+                                    <?php foreach ($equipments as $equipment) { ?>
+                                        <?php if (!$equipment->isValuation()) { ?>
+                                            <option value="<?= (int) $equipment->getId() ?>"><?= htmlspecialchars($equipment->getHumanName(), ENT_QUOTES, 'UTF-8') ?></option>
+                                        <?php } ?>
+                                    <?php } ?>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="col-sm-4 control-label" for="krakenQuoteCurrency">{{Devise}}</label>
+                            <div class="col-sm-7">
+                                <select id="krakenQuoteCurrency" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="quoteCurrency">
+                                    <option value="">{{Sélectionner une devise}}</option>
+                                    <?php foreach (\Jeedom\Kraken\Market::CURRENCIES as $currency) { ?>
+                                        <option value="<?= $currency ?>"><?= $currency ?></option>
+                                    <?php } ?>
+                                </select>
+                                <p class="help-block">{{Affiche une valeur estimée par crypto, à partir des cours publics de Kraken.}}</p>
+                            </div>
+                        </div>
+                    </fieldset>
                 </form>
             </div>
             <div class="tab-pane" id="commandtab" role="tabpanel">
-                <p>{{Les commandes de solde apparaissent après la première actualisation. Si nécessaire, rechargez la page pour voir les nouvelles commandes.}}</p>
+                <p>{{Les commandes par actif apparaissent après la première actualisation. Si nécessaire, rechargez la page pour les voir.}}</p>
                 <div class="table-responsive">
                     <table id="table_cmd" class="table table-bordered table-condensed"></table>
                 </div>
@@ -100,4 +137,5 @@ $wallets = eqLogic::byType($plugin->getId());
     </div>
 </div>
 
+<?php include_file('desktop', 'kraken', 'js', 'kraken'); ?>
 <?php include_file('core', 'plugin.template', 'js'); ?>
