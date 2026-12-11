@@ -201,6 +201,14 @@ class kraken extends eqLogic
         $this->updateAssetCommands(self::VALUE_PREFIX, __('Valeur', __FILE__), $values, $currency, $unpriced);
         $status = $this->ensureCommand('unpriced_assets', __('Actifs sans cours', __FILE__), 'info', 'string');
         $this->checkAndUpdateCmd($status, $unpriced === [] ? __('Aucun', __FILE__) : implode(', ', array_keys($unpriced)));
+        if ($unpriced === []) {
+            $total = array_sum($values);
+            if (!is_finite($total)) {
+                throw new RuntimeException(__('Le total de la valorisation est hors limites.', __FILE__));
+            }
+            $totalCmd = $this->ensureCommand('valuation_total', __('Total', __FILE__), 'info', 'numeric', $currency);
+            $this->updateAssetCommand($totalCmd, $total, $currency);
+        }
         $this->updateRefreshDate();
     }
 

@@ -24,6 +24,8 @@ Ce plugin, basé sur le [template Jeedom](https://github.com/jeedom/plugin-templ
 
 La valeur affichée est une estimation au dernier cours publié par Kraken, sans frais. Une paire directe est privilégiée ; à défaut, le plugin essaie des conversions intermédiaires. Les positions Earn connues (`.B`, `.F`, `.M` et `.S`) sont regroupées avec leur crypto ; les soldes en monnaies classiques sont exclus. La commande **Actifs sans cours** signale les cryptos sans conversion disponible : aucune valeur n’est inventée, et leur dernière estimation est conservée si elle existe. Si la récupération des soldes ou des cours échoue, les estimations existantes sont conservées.
 
+La commande numérique **Total** additionne les valeurs des cryptos dans la devise choisie, sans inclure les soldes en monnaies classiques. Elle apparaît à la première valorisation complète et indique zéro si aucune crypto n’est détenue. Si **Actifs sans cours** n’indique pas **Aucun**, le dernier total complet reste affiché dans sa devise d’origine.
+
 La sauvegarde actualise aussi les valeurs après un changement de portefeuille source ou de devise. Pour historiser des valeurs dans plusieurs devises, créez un équipement distinct pour chacune afin de ne pas mélanger les unités dans un même historique.
 
 ## Test local

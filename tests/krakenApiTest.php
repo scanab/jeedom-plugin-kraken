@@ -11,7 +11,27 @@ namespace {
     }
 
     class eqLogic {}
-    class cmd {}
+
+    class cmd {
+        private $logicalId;
+        private $unit;
+        public $type;
+        public $subType;
+        public $value;
+
+        public function setLogicalId($id) { $this->logicalId = $id; }
+        public function getLogicalId() { return $this->logicalId; }
+        public function setUnite($unit) { $this->unit = $unit; }
+        public function getUnite() { return $this->unit; }
+        public function setType($type) { $this->type = $type; }
+        public function setSubType($subType) { $this->subType = $subType; }
+        public function event($value) { $this->value = $value; }
+        public function __call($method, $args) {
+            if ($method !== 'save' && strpos($method, 'set') !== 0) {
+                throw new \LogicException('Méthode Jeedom inattendue : ' . $method);
+            }
+        }
+    }
 
     class log {
         public static $messages = [];
@@ -133,10 +153,18 @@ namespace Jeedom\Kraken {
         public $config = [];
         public $refreshCount = 0;
         public $failure = null;
+        public $commands = [];
 
+        public function getId() { return 1; }
         public function getIsEnable() { return $this->enabled; }
         public function getConfiguration($key) { return $this->config[$key] ?? ''; }
         public function getHumanName() { return 'Kraken Test'; }
+        public function getCmd($type, $id = null) { return $id === null ? $this->commands : ($this->commands[$id] ?? null); }
+
+        public function checkAndUpdateCmd($cmd, $value) {
+            $this->commands[$cmd->getLogicalId()] = $cmd;
+            $cmd->event($value);
+        }
 
         public function refresh(): void {
             $this->refreshCount++;
@@ -167,6 +195,28 @@ namespace Jeedom\Kraken {
         expect('Équipement sauvegardé, mais l’actualisation a échoué : Kraken indisponible', $e->getMessage(), 'Distinction entre sauvegarde et actualisation');
         expect([['kraken', 'error', 'Kraken Test : ' . $e->getMessage()]], \log::$messages, 'Échec consigné dans le journal');
     }
+
+    $refreshValuation = new \ReflectionMethod(\kraken::class, 'refreshValuation');
+    if (PHP_VERSION_ID < 80100) {
+        $refreshValuation->setAccessible(true);
+    }
+    $refreshValuation->invoke($equipment, $holdings);
+    expect(null, $equipment->getCmd('info', 'valuation_total'), 'Pas de total partiel au premier relevé');
+
+    unset($holdings['ZERO']);
+    $refreshValuation->invoke($equipment, $holdings);
+    $total = $equipment->getCmd('info', 'valuation_total');
+    expect(
+        ['info', 'numeric', 'EUR', 15320.0],
+        [$total->type, $total->subType, $total->getUnite(), $total->value],
+        'Le total est une commande numérique qui additionne les valeurs des cryptos, hors soldes en devises'
+    );
+
+    $equipment->config['quoteCurrency'] = 'JPY';
+    $refreshValuation->invoke($equipment, ['BTC' => '1', 'ZERO' => '3']);
+    expect(['EUR', 15320.0], [$total->getUnite(), $total->value], 'Un relevé incomplet n’écrase pas le dernier total ni son unité');
+    $refreshValuation->invoke($equipment, ['EUR' => '25']);
+    expect(['JPY', 0], [$total->getUnite(), $total->value], 'Un relevé sans crypto remet le total à zéro dans la devise choisie');
 
     echo "Tests Kraken OK.\n";
 }
