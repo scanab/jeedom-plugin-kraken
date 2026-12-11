@@ -86,6 +86,7 @@ namespace {
 
     class cmd {
         public $id;
+        private $order = 0;
         private $logicalId;
         private $name;
         private $unit;
@@ -96,6 +97,8 @@ namespace {
         public $value;
 
         public function getId() { return $this->id; }
+        public function getOrder() { return $this->order; }
+        public function setOrder($order) { $this->order = $order; }
         public function setName($name) { $this->name = $name; }
         public function getName() { return $this->name; }
         public function setLogicalId($id) { $this->logicalId = $id; }
@@ -108,6 +111,7 @@ namespace {
         public function getIsVisible() { return $this->isVisible; }
         public function getCache($key) { return $key === 'value' ? $this->value : null; }
         public function setType($type) { $this->type = $type; }
+        public function getType() { return $this->type; }
         public function setSubType($subType) { $this->subType = $subType; }
         public function getSubType() { return $this->subType; }
         public function event($value) { $this->value = $value; }
@@ -478,12 +482,12 @@ namespace Jeedom\Kraken {
         public function getStatus($key) { return $this->status[$key] ?? ''; }
         public function setStatus($key, $value) { $this->status[$key] = $value; }
         public function getHumanName() { return 'Kraken Test'; }
-        public function getCmd($type, $id = null, $visible = null) {
+        public function getCmd($type = null, $id = null, $visible = null) {
             if ($id !== null) {
                 return $this->commands[$id] ?? null;
             }
             return array_filter($this->commands, static function ($cmd) use ($type, $visible) {
-                return $cmd->type === $type && (!$visible || $cmd->getIsVisible());
+                return ($type === null || $cmd->type === $type) && (!$visible || $cmd->getIsVisible());
             });
         }
 
@@ -709,6 +713,32 @@ namespace Jeedom\Kraken {
         $fixture->commands = [];
         return $fixture;
     };
+    foreach (['valuation', 'allocation'] as $type) {
+        $sortable = $makeEquipment(7, ['equipmentType' => $type]);
+        $sortable->failure = null;
+        $ids = ['refresh', 'last_refresh', $type . ':DOT', 'total_or_status', $type . ':SOL', $type . ':BTC'];
+        $values = [null, '2026-07-14 12:05:00', '2', '9999', null, '10'];
+        foreach ($ids as $position => $id) {
+            $cmd = new \krakenCmd();
+            $cmd->setLogicalId($id);
+            $cmd->setType($id === 'refresh' ? 'action' : 'info');
+            $cmd->setSubType($id === 'last_refresh' ? 'string' : 'numeric');
+            $cmd->setOrder($position);
+            $cmd->event($values[$position]);
+            $sortable->commands[$id] = $cmd;
+        }
+        $order = static function () use ($sortable): array {
+            return array_values(array_map(static function (\cmd $cmd): int {
+                return $cmd->getOrder();
+            }, $sortable->commands));
+        };
+        $sortable->postAjax();
+        expect([0, 1, 2, 3, 4, 5], $order(), 'Sans option, l’ordre manuel reste inchangé');
+        $sortable->config['sortAssetCommandsAtSave'] = '1';
+        $sortable->postAjax();
+        expect([0, 5, 3, 2, 4, 1], $order(), 'Tri décroissant des actifs, sans valeur en bas et date en dernier : ' . $type);
+    }
+
     $credentials = ['walletCredentials' => 'crypt:' . json_encode(['fake-api-key', base64_encode('fake-secret-for-tests')])];
     $valuationConfig = ['equipmentType' => 'valuation', 'walletId' => '2', 'quoteCurrency' => 'EUR'];
     $source = $makeEquipment(2, $credentials + ['autorefresh' => '* * * * * 2000']);

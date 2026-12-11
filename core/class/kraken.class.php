@@ -244,18 +244,57 @@ class kraken extends eqLogic
 
     public function postAjax(): void
     {
-        if (!$this->getIsEnable() || (!$this->isValuation() && !$this->isAllocation() && $this->getConfiguration(self::CREDENTIALS) === '')) {
-            return;
-        }
-
-        try {
-            $this->refresh();
-        } catch (RuntimeException $e) {
-            $message = __('Équipement sauvegardé, mais l’actualisation a échoué :', __FILE__) . ' ' . $e->getMessage();
-            if (!($e instanceof krakenRefreshDeferred)) {
-                log::add('kraken', 'error', $this->getHumanName() . ' : ' . $message);
+        $hasAssetValues = $this->isValuation() || $this->isAllocation();
+        if ($this->getIsEnable() && ($hasAssetValues || $this->getConfiguration(self::CREDENTIALS) !== '')) {
+            try {
+                $this->refresh();
+            } catch (RuntimeException $e) {
+                $message = __('Équipement sauvegardé, mais l’actualisation a échoué :', __FILE__) . ' ' . $e->getMessage();
+                if (!($e instanceof krakenRefreshDeferred)) {
+                    log::add('kraken', 'error', $this->getHumanName() . ' : ' . $message);
+                }
+                throw new RuntimeException($message, 0, $e);
             }
-            throw new RuntimeException($message, 0, $e);
+        }
+        if ($hasAssetValues && $this->getConfiguration('sortAssetCommandsAtSave') == 1) {
+            $this->sortAssetCommands($this->isValuation() ? self::VALUE_PREFIX : self::ALLOCATION_PREFIX);
+        }
+    }
+
+    private function sortAssetCommands(string $prefix): void
+    {
+        $commands = [];
+        $values = [];
+        $lastRefresh = null;
+        foreach ($this->getCmd() as $cmd) {
+            $logicalId = $cmd->getLogicalId();
+            if ($logicalId === 'last_refresh') {
+                $lastRefresh = $cmd;
+                continue;
+            }
+            if ($cmd->getType() === 'info' && $cmd->getSubType() === 'numeric' && strpos($logicalId, $prefix) === 0) {
+                $value = $cmd->getCache('value');
+                $values[count($commands)] = is_numeric($value) ? (float) $value : -INF;
+            }
+            $commands[] = $cmd;
+        }
+        $slots = array_keys($values);
+        $sortedSlots = $slots;
+        usort($sortedSlots, static function (int $left, int $right) use ($values): int {
+            return ($values[$right] <=> $values[$left]) ?: ($left <=> $right);
+        });
+        $sorted = $commands;
+        foreach ($slots as $index => $slot) {
+            $sorted[$slot] = $commands[$sortedSlots[$index]];
+        }
+        if ($lastRefresh !== null) {
+            $sorted[] = $lastRefresh;
+        }
+        foreach ($sorted as $order => $cmd) {
+            if ((int) $cmd->getOrder() !== $order) {
+                $cmd->setOrder($order);
+                $cmd->save();
+            }
         }
     }
 

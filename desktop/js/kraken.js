@@ -4,6 +4,7 @@
   const credentials = document.getElementById('krakenCredentials')
   const valuation = document.getElementById('krakenValuation')
   const allocation = document.getElementById('krakenAllocation')
+  const sortAssetCommands = document.getElementById('krakenSortAssetCommands')
   const select = document.getElementById('krakenQuoteCurrency')
   const status = document.getElementById('krakenQuoteStatus')
   let quoteRequest = 0
@@ -13,6 +14,7 @@
     credentials.hidden = type.value !== 'wallet'
     valuation.hidden = !isValuation
     allocation.hidden = type.value !== 'allocation'
+    sortAssetCommands.hidden = !isValuation && type.value !== 'allocation'
   }
 
   async function loadQuotes(savedQuote) {

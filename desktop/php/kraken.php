@@ -82,6 +82,16 @@ $equipments = eqLogic::byType($plugin->getId());
                                 <label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="isVisible"> {{Visible}}</label>
                             </div>
                         </div>
+                        <div class="form-group" id="krakenSortAssetCommands" hidden>
+                            <label class="col-sm-4 control-label" for="krakenSortAtSave">{{Ordre des commandes}}</label>
+                            <div class="col-sm-7">
+                                <label class="checkbox-inline">
+                                    <input id="krakenSortAtSave" type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="sortAssetCommandsAtSave">
+                                    {{Trier par valeur décroissante à la sauvegarde}}
+                                </label>
+                                <p class="help-block">{{Place « Dernière actualisation réussie » en dernier.}}</p>
+                            </div>
+                        </div>
                         <div class="form-group">
                             <label class="col-sm-4 control-label" for="krakenAutoRefresh">{{Auto-actualisation}}</label>
                             <div class="col-sm-7">
