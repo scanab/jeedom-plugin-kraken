@@ -22,8 +22,7 @@ Vous pouvez vous arrêter au portefeuille si vous voulez seulement consulter vos
 
 ## Configuration du plugin
 
-Dans **Plugins → Gestion des plugins → Kraken**, la section **Configuration** affiche le numéro de version du plugin, suivi de **(beta)** si Jeedom identifie l’installation comme bêta. L’auteur **scanab** figure dans la section **État**.
-
+Dans **Plugins → Gestion des plugins → Kraken**, la section **Configuration** affiche le numéro de version du plugin, suivi de **(beta)** si Jeedom identifie l’installation comme bêta.
 Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le panneau desktop** et sauvegardez si vous voulez accéder aux graphiques. Cette option est décochée par défaut. Après avoir rechargé Jeedom, ouvrez **Accueil → Kraken**. Le [panneau Kraken](#panneau-kraken) nécessite une valorisation active et ne déclenche aucun appel à Kraken.
 
 ## Onglet Équipement
