@@ -4,22 +4,41 @@ namespace Jeedom\Kraken;
 
 final class Market
 {
-    public const CURRENCIES = ['EUR', 'USD', 'GBP', 'CAD', 'AUD', 'CHF', 'JPY'];
-    private const BRIDGES = ['USD', 'EUR', 'BTC', 'ETH', 'USDT', 'USDC'];
-
-    public static function valueHoldings(array $balances, string $currency): array
+    private static function holdings(array $balances): array
     {
         $holdings = [];
-        $fiat = array_merge(self::CURRENCIES, ['AED', 'BRL']);
         foreach ($balances as $asset => $amount) {
             $underlying = preg_replace('/\.(?:B|F|M|S)\z/', '', (string) $asset);
-            if ((float) $amount != 0.0 && !in_array($underlying, $fiat, true)) {
+            if ((float) $amount != 0.0) {
                 $holdings[$underlying] = ($holdings[$underlying] ?? 0.0) + (float) $amount;
             }
         }
-        $holdings = array_filter($holdings, static function (float $amount): bool {
+        return array_filter($holdings, static function (float $amount): bool {
             return $amount != 0.0;
         });
+    }
+
+    public static function quoteCurrencies(array $balances): array
+    {
+        $holdings = self::holdings($balances);
+        if ($holdings === []) {
+            return [];
+        }
+        $quotes = [];
+        foreach (array_keys(Api::getPrices()) as $pair) {
+            [$base, $quote] = explode('/', $pair);
+            if (isset($holdings[$base]) || isset($holdings[$quote])) {
+                $quotes[$base] = $quotes[$quote] = true;
+            }
+        }
+        $symbols = array_keys($quotes);
+        sort($symbols, SORT_STRING);
+        return array_map('strval', $symbols);
+    }
+
+    public static function valueHoldings(array $balances, string $currency): array
+    {
+        $holdings = self::holdings($balances);
         if ($holdings === []) {
             return [[], []];
         }
@@ -48,6 +67,9 @@ final class Market
             $markets[$quote][$base] = $price;
             $markets[$base][$quote] ??= 1 / $price;
         }
+        if (!isset($markets[$currency])) {
+            throw new \RuntimeException(__('Kraken ne fournit aucun marché pour cette unité de valorisation.', __FILE__));
+        }
 
         // Partir de la devise cible privilégie les paires directes, puis les chemins les plus courts.
         $rates = [$currency => 1.0];
@@ -62,7 +84,7 @@ final class Market
                     }
                 }
             }
-            $frontier = array_values(array_intersect(self::BRIDGES, $next));
+            $frontier = $next;
         }
         return $rates;
     }

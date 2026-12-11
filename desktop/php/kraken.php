@@ -128,15 +128,16 @@ $equipments = eqLogic::byType($plugin->getId());
                             </div>
                         </div>
                         <div class="form-group">
-                            <label class="col-sm-4 control-label" for="krakenQuoteCurrency">{{Devise}}</label>
+                            <label class="col-sm-4 control-label" for="krakenQuoteCurrency">{{Unité de valorisation}}</label>
                             <div class="col-sm-7">
                                 <select id="krakenQuoteCurrency" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="quoteCurrency">
-                                    <option value="">{{Sélectionner une devise}}</option>
-                                    <?php foreach (\Jeedom\Kraken\Market::CURRENCIES as $currency) { ?>
-                                        <option value="<?= $currency ?>"><?= $currency ?></option>
-                                    <?php } ?>
+                                    <option value="">{{Sélectionner une unité}}</option>
                                 </select>
-                                <p class="help-block">{{Affiche une valeur estimée par crypto, à partir des cours publics de Kraken.}}</p>
+                                <p class="help-block">{{Affiche une valeur estimée par actif, à partir des cours publics de Kraken.}}</p>
+                                <p id="krakenQuoteStatus" class="help-block" aria-live="polite"
+                                    data-loading="{{Chargement des unités disponibles…}}"
+                                    data-error="{{Impossible de charger les unités disponibles.}}"
+                                    data-empty="{{Aucune unité de valorisation avec une paire directe pour ce portefeuille.}}"></p>
                             </div>
                         </div>
                     </fieldset>

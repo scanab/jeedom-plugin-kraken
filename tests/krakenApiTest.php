@@ -351,6 +351,10 @@ namespace Jeedom\Kraken {
     $GLOBALS['reply'] = json_encode(['error' => [], 'result' => [
         'BTC/EUR' => ['c' => ['24000', '1']],
         'BTC/USD' => ['c' => ['26000', '1']],
+        'BTC/USDT' => ['c' => ['20000', '1']],
+        'USDC/BTC' => ['c' => ['0.00004', '1']],
+        'SOL/USDT' => ['c' => ['100', '1']],
+        'DOT/SOL' => ['c' => ['0.05', '1']],
         'DOT/EUR' => ['c' => ['4', '1']],
         'ETH/USD' => ['c' => ['1600', '1']],
         'EUR/USD' => ['c' => ['1.25', '1']],
@@ -360,18 +364,29 @@ namespace Jeedom\Kraken {
     ]]);
     $holdings = ['BTC' => '0.5', 'BTC.F' => '0.125', 'ETH.B' => '0.25', 'USD' => '100', 'BTC2' => '0', 'ZERO' => '3'];
     expect(
-        [['BTC' => 15000.0, 'ETH' => 320.0], ['ZERO' => true]],
+        [['BTC' => 15000.0, 'ETH' => 320.0, 'USD' => 80.0], ['ZERO' => true]],
         Market::valueHoldings($holdings, 'EUR'),
         'Paire directe préférée, conversion USD/EUR inversée, Earn regroupé et cours manquant signalé'
     );
     expect(
-        [['BTC' => 2437500.0, 'ETH' => 60000.0], ['ZERO' => true]],
+        [['BTC' => 2437500.0, 'ETH' => 60000.0, 'USD' => 15000.0], ['ZERO' => true]],
         Market::valueHoldings($holdings, 'JPY'),
         'La devise choisie change réellement les valeurs numériques'
     );
     expect('https://api.kraken.com/0/public/Ticker?assetVersion=1', $GLOBALS['requestUrl'], 'Endpoint public de valorisation');
     expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Aucun identifiant envoyé à l’API publique');
-    expect([[], []], Market::valueHoldings(['EUR' => '25', 'BTC' => '0'], 'EUR'), 'Aucune crypto détenue');
+    expect([['EUR' => 25.0], []], Market::valueHoldings(['EUR' => '25', 'BTC' => '0'], 'EUR'), 'La devise détenue garde sa valeur nominale');
+    expect(
+        ['BTC', 'DOT', 'EUR', 'SOL', 'USD', 'USDC', 'USDT'],
+        Market::quoteCurrencies(['BTC.F' => '0.5', 'SOL' => '0', 'EUR' => '100']),
+        'Les unités proposées incluent les actifs détenus et leurs paires directes, sans distinction fiat ou crypto'
+    );
+    expect(['BTC', 'SOL', 'USDT'], Market::quoteCurrencies(['USDT' => '1']), 'Les propositions dépendent du portefeuille source');
+    expect(
+        [['BTC' => 10000.0, 'USDT' => 10.0, 'DOT' => 5.0], []],
+        Market::valueHoldings(['BTC' => '0.5', 'USDT' => '10', 'DOT' => '1'], 'USDT'),
+        'La conversion de DOT passe par SOL, un intermédiaire découvert dans les paires Kraken'
+    );
     expect(
         [[], ['DOT99' => true, 'DOT28' => true, 'ETH2' => true, 'SOL03' => true]],
         Market::valueHoldings(['DOT99' => '1', 'DOT28' => '1', 'ETH2.S' => '1', 'SOL03' => '1'], 'EUR'),
@@ -444,6 +459,7 @@ namespace Jeedom\Kraken {
         'DOT' => '7',
         'ETH' => '0.875',
         'SOL' => '4',
+        'EUR' => '25',
     ]);
     expect(
         [28.0, 1120.0, 400.0],
@@ -457,16 +473,19 @@ namespace Jeedom\Kraken {
     expect('Aucun', $equipment->getCmd('info', 'unpriced_assets')->value, 'Les trois positions de staking ont un cours');
     $total = $equipment->getCmd('info', 'valuation_total');
     expect(
-        ['info', 'numeric', 'EUR', 16548.0],
+        ['info', 'numeric', 'EUR', 16573.0],
         [$total->type, $total->subType, $total->getUnite(), $total->value],
-        'Le total inclut les cryptos stakées mais pas les soldes en devises'
+        'Le total inclut les cryptos stakées et les soldes en devises'
     );
 
     $equipment->config['quoteCurrency'] = 'JPY';
     $refreshValuation->invoke($equipment, ['BTC' => '1', 'ZERO' => '3']);
-    expect(['EUR', 16548.0], [$total->getUnite(), $total->value], 'Un relevé incomplet n’écrase pas le dernier total ni son unité');
-    $refreshValuation->invoke($equipment, ['EUR' => '25']);
-    expect(['JPY', 0], [$total->getUnite(), $total->value], 'Un relevé sans crypto remet le total à zéro dans la devise choisie');
+    expect(['EUR', 16573.0], [$total->getUnite(), $total->value], 'Un relevé incomplet n’écrase pas le dernier total ni son unité');
+    $refreshValuation->invoke($equipment, []);
+    expect(['JPY', 0], [$total->getUnite(), $total->value], 'Un portefeuille vide remet le total à zéro dans la devise choisie');
+    $equipment->config['quoteCurrency'] = 'USDT';
+    $refreshValuation->invoke($equipment, ['BTC' => '0.5', 'USDT' => '10']);
+    expect(['USDT', 10010.0], [$total->getUnite(), $total->value], 'Le total Jeedom utilise la crypto de valorisation');
 
     if (!class_exists(\Cron\CronExpression::class)) {
         throw new \RuntimeException('Chargez la bibliothèque cron de Jeedom avec -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php.');

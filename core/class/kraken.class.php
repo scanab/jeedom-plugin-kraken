@@ -162,9 +162,13 @@ class kraken extends eqLogic
 
     private function getSourceWallet(): self
     {
-        $id = $this->getConfiguration('walletId');
+        return self::findSourceWallet($this->getConfiguration('walletId'), $this->getId());
+    }
+
+    private static function findSourceWallet($id, $excludedId = null): self
+    {
         $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
-        if (!$source instanceof self || $source->isValuation() || $source->getId() == $this->getId()) {
+        if (!$source instanceof self || $source->isValuation() || ($excludedId !== null && $source->getId() == $excludedId)) {
             throw new RuntimeException(__('Sélectionnez un portefeuille Kraken source, différent de cet équipement.', __FILE__));
         }
         if (!$source->getIsEnable()) {
@@ -176,11 +180,16 @@ class kraken extends eqLogic
         return $source;
     }
 
+    public static function getQuoteCurrencies($walletId): array
+    {
+        return Market::quoteCurrencies(self::findSourceWallet($walletId)->refreshWallet(true));
+    }
+
     private function getValuationCurrency(): string
     {
         $currency = $this->getConfiguration('quoteCurrency');
-        if (!in_array($currency, Market::CURRENCIES, true)) {
-            throw new RuntimeException(__('Sélectionnez une devise de valorisation valide.', __FILE__));
+        if (!is_string($currency) || !preg_match('/\A[A-Za-z0-9._-]{1,32}\z/', $currency)) {
+            throw new RuntimeException(__('Sélectionnez une unité de valorisation valide.', __FILE__));
         }
         return $currency;
     }
