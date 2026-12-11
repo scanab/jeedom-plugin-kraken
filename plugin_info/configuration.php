@@ -17,11 +17,7 @@ if (is_object($update) && $update->getConfiguration('version', 'stable') === 'be
     $version .= ' (beta)';
 }
 ?>
-<div class="form-horizontal">
-    <div class="form-group">
-        <span class="col-sm-4 col-xs-6 control-label">{{Version du plugin}}</span>
-        <div class="col-sm-4 col-xs-6">
-            <p class="form-control-static"><?= htmlspecialchars($version, ENT_QUOTES, 'UTF-8') ?></p>
-        </div>
-    </div>
+<div>
+    <strong>{{Version du plugin :}}</strong>
+    <span class="label label-primary"><?= htmlspecialchars($version, ENT_QUOTES, 'UTF-8') ?></span>
 </div>
