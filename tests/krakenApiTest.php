@@ -800,7 +800,10 @@ namespace Jeedom\Kraken {
     foreach ($sections as [, $key, $content]) {
         preg_match_all('/value="([0-9]+)"/', $content, $matches);
         $panelCommands[$key] = $matches[1];
-        if (in_array($key, ['values', 'shares'], true)) {
+        $stacked = in_array($key, ['values', 'shares'], true);
+        preg_match('/data-history-chart style="height: ([0-9]+)px;"/', $content, $height);
+        expect($stacked ? 480 : 240, (int) ($height[1] ?? 0), 'Hauteur du graphique ' . $key);
+        if ($stacked) {
             expect(false, strpos($content, '<select') !== false, 'Les aires empilées chargent tous les actifs sans sélecteur');
         }
     }

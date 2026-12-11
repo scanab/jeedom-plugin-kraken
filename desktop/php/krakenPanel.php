@@ -116,8 +116,10 @@ $escape = static function (string $text): string {
                 } ?>
             </div>
         </section>
-        <?php foreach ($charts as $key => [$title, $commands]) { ?>
-            <section class="col-xs-12 col-md-6" data-history="<?= $key ?>" <?= in_array($key, ['values', 'shares'], true) ? 'data-history-stacked' : '' ?> aria-labelledby="kraken-panel-<?= $key ?>">
+        <?php foreach ($charts as $key => [$title, $commands]) {
+            $stacked = in_array($key, ['values', 'shares'], true);
+            ?>
+            <section class="col-xs-12 col-md-6" data-history="<?= $key ?>" <?= $stacked ? 'data-history-stacked' : '' ?> aria-labelledby="kraken-panel-<?= $key ?>">
                 <h3 id="kraken-panel-<?= $key ?>"><?= $title ?></h3>
                 <div class="panel panel-default">
                     <div class="panel-body">
@@ -130,7 +132,7 @@ $escape = static function (string $text): string {
                                 <p>{{Aucune commande visible et historisée pour ce graphique.}}</p>
                             <?php } ?>
                         <?php } else { ?>
-                            <?php if (in_array($key, ['total', 'values', 'shares'], true)) { ?>
+                            <?php if ($stacked || $key === 'total') { ?>
                                 <?php foreach ($commands as $id => $cmd) { ?>
                                     <input type="hidden" value="<?= $id ?>" data-history-command>
                                 <?php } ?>
@@ -148,7 +150,7 @@ $escape = static function (string $text): string {
                                 </select>
                             <?php } ?>
                             <p data-history-status role="status"></p>
-                            <div data-history-chart style="height: 240px;" hidden></div>
+                            <div data-history-chart style="height: <?= $stacked ? 480 : 240 ?>px;" hidden></div>
                         <?php } ?>
                     </div>
                 </div>
