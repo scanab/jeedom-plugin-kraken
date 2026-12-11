@@ -11,59 +11,42 @@ class kraken extends eqLogic
     private const BALANCE_PREFIX = 'balance:';
     private const VALUE_PREFIX = 'valuation:';
     private const CREDENTIALS = 'walletCredentials';
+    private const DEFAULT_REFRESH_SCHEDULE = '* * * * *';
 
-    public static function cron5()
+    public static function cron(): void
     {
-        $valuations = [];
+        $now = new DateTimeImmutable();
         $snapshots = [];
-        $snapshotErrors = [];
-        $equipments = self::byType('kraken', true);
-        $valuationWalletIds = [];
-        foreach ($equipments as $equipment) {
-            if ($equipment->isValuation()) {
-                $valuations[] = $equipment;
-                $sourceId = filter_var(
-                    $equipment->getConfiguration('walletId'),
-                    FILTER_VALIDATE_INT,
-                    ['options' => ['min_range' => 1]]
-                );
-                if ($sourceId !== false) {
-                    $valuationWalletIds[(string) $sourceId] = true;
-                }
-            }
-        }
-        foreach ($equipments as $wallet) {
-            if ($wallet->isValuation()) {
-                continue;
-            }
-            $credentials = $wallet->getConfiguration(self::CREDENTIALS);
-            if ($credentials === '' || (is_string($credentials)
-                && $wallet->getStatus('krakenRejectedCredentials') === hash('sha256', $credentials))) {
-                continue;
-            }
+        foreach (self::byType('kraken', true) as $equipment) {
             try {
-                $snapshots[$wallet->getId()] = $wallet->refreshWallet(isset($valuationWalletIds[(string) $wallet->getId()]));
-            } catch (Exception $e) {
-                $snapshotErrors[(string) $wallet->getId()] = $e->getMessage();
-                log::add('kraken', 'error', $wallet->getHumanName() . ' : ' . $e->getMessage());
-            }
-        }
-        foreach ($valuations as $valuation) {
-            try {
-                $source = $valuation->getSourceWallet();
-                if (isset($snapshots[$source->getId()])) {
-                    $valuation->refreshValuation($snapshots[$source->getId()]);
-                } elseif (isset($snapshotErrors[(string) $source->getId()])) {
-                    log::add(
-                        'kraken',
-                        'error',
-                        $valuation->getHumanName() . ' : '
-                            . __('Valorisation non actualisée :', __FILE__) . ' '
-                            . $snapshotErrors[(string) $source->getId()]
-                    );
+                if (!$equipment->isRefreshDue($now)) {
+                    continue;
                 }
+                $isValuation = $equipment->isValuation();
+                $source = $isValuation ? $equipment->getSourceWallet() : $equipment;
+                $credentials = $source->getConfiguration(self::CREDENTIALS);
+                if ($credentials === '' || (is_string($credentials)
+                    && $source->getStatus('krakenRejectedCredentials') === hash('sha256', $credentials))) {
+                    continue;
+                }
+                if (!$isValuation) {
+                    $equipment->refreshWallet();
+                    continue;
+                }
+                $id = $source->getId();
+                if (!isset($snapshots[$id])) {
+                    try {
+                        $snapshots[$id] = $source->refreshWallet(true);
+                    } catch (Exception $e) {
+                        $snapshots[$id] = $e;
+                    }
+                }
+                if ($snapshots[$id] instanceof Exception) {
+                    throw $snapshots[$id];
+                }
+                $equipment->refreshValuation($snapshots[$id]);
             } catch (Exception $e) {
-                log::add('kraken', 'error', $valuation->getHumanName() . ' : ' . $e->getMessage());
+                log::add('kraken', 'error', $equipment->getHumanName() . ' : ' . $e->getMessage());
             }
         }
     }
@@ -73,6 +56,34 @@ class kraken extends eqLogic
         return $this->getConfiguration('equipmentType') === 'valuation';
     }
 
+    private function isRefreshDue(DateTimeImmutable $now): bool
+    {
+        [$cron, $year] = $this->getRefreshSchedule();
+        return ($year === '*' || $year === $now->format('Y')) && $cron->isDue($now);
+    }
+
+    /** @return array{Cron\CronExpression, string} */
+    private function getRefreshSchedule(): array
+    {
+        $schedule = $this->getConfiguration('autorefresh');
+        $error = __('Expression cron d’auto-actualisation invalide.', __FILE__);
+        if (!is_string($schedule)) {
+            throw new RuntimeException($error);
+        }
+        $schedule = trim($schedule);
+        $fields = preg_split('/\s+/', $schedule === '' ? self::DEFAULT_REFRESH_SCHEDULE : $schedule);
+        // L’assistant Jeedom ajoute l’année pour une exécution ponctuelle.
+        $year = $fields[5] ?? '*';
+        if (count($fields) < 5 || count($fields) > 6 || !preg_match('/\A(?:\*|[0-9]{4})\z/', $year)) {
+            throw new RuntimeException($error);
+        }
+        try {
+            return [new Cron\CronExpression(implode(' ', array_slice($fields, 0, 5)), new Cron\FieldFactory()), $year];
+        } catch (InvalidArgumentException $e) {
+            throw new RuntimeException($error, 0, $e);
+        }
+    }
+
     public function preSave()
     {
         $apiKey = $this->getConfiguration('newApiKey');
@@ -80,6 +91,7 @@ class kraken extends eqLogic
         // Ne jamais conserver les champs de saisie : Jeedom sérialise la configuration de l’équipement.
         $this->setConfiguration('newApiKey', null);
         $this->setConfiguration('newApiSecret', null);
+        $this->getRefreshSchedule();
 
         if ($this->isValuation()) {
             if ($this->getConfiguration(self::CREDENTIALS) !== '') {
@@ -140,7 +152,9 @@ class kraken extends eqLogic
         }
         if ($this->isValuation()) {
             $this->getValuationCurrency();
-            $this->refreshValuation($this->getSourceWallet()->refreshWallet(true));
+            $source = $this->getSourceWallet();
+            $source->refreshWallet();
+            $this->refreshValuation($source->refreshWallet(true));
         } else {
             $this->refreshWallet();
         }
@@ -171,7 +185,7 @@ class kraken extends eqLogic
         return $currency;
     }
 
-    private function refreshWallet(bool $forValuation = false): array
+    private function refreshWallet(bool $snapshotOnly = false): array
     {
         $encrypted = $this->getConfiguration(self::CREDENTIALS);
         if ($encrypted === '') {
@@ -196,29 +210,27 @@ class kraken extends eqLogic
             if ($previous === false || ($previous !== '' && !preg_match('/\A[0-9]{1,15}\z/', $previous))) {
                 throw new RuntimeException(__('Impossible de lire le dernier nonce Kraken.', __FILE__));
             }
-            $nextNonce = static function () use ($handle, &$previous): string {
-                $nonce = sprintf('%.0f', max(floor(microtime(true) * 1000), (float) $previous + 1));
-                if (!rewind($handle) || !ftruncate($handle, 0)
-                    || fwrite($handle, $nonce) !== strlen($nonce) || !fflush($handle)) {
-                    throw new RuntimeException(__('Impossible de sauvegarder le nonce Kraken.', __FILE__));
-                }
-                $previous = $nonce;
-                return $nonce;
-            };
+            $nonce = sprintf('%.0f', max(floor(microtime(true) * 1000), (float) $previous + 1));
+            if (!rewind($handle) || !ftruncate($handle, 0)
+                || fwrite($handle, $nonce) !== strlen($nonce) || !fflush($handle)) {
+                throw new RuntimeException(__('Impossible de sauvegarder le nonce Kraken.', __FILE__));
+            }
             try {
-                $balances = Api::getBalances($credentials[0], $credentials[1], $nextNonce());
-                $this->updateAssetCommands(self::BALANCE_PREFIX, __('Solde', __FILE__), $balances);
-                $this->updateRefreshDate();
-                $this->setStatus('krakenRejectedCredentials', '');
-                return $forValuation
-                    ? Api::getWalletBalances($credentials[0], $credentials[1], $nextNonce())
-                    : $balances;
+                $balances = $snapshotOnly
+                    ? Api::getWalletBalances($credentials[0], $credentials[1], $nonce)
+                    : Api::getBalances($credentials[0], $credentials[1], $nonce);
             } catch (RuntimeException $e) {
                 if ($e->getCode() === Api::INVALID_CREDENTIALS) {
                     $this->setStatus('krakenRejectedCredentials', hash('sha256', $encrypted));
                 }
                 throw $e;
             }
+            if (!$snapshotOnly) {
+                $this->updateAssetCommands(self::BALANCE_PREFIX, __('Solde', __FILE__), $balances);
+                $this->updateRefreshDate();
+            }
+            $this->setStatus('krakenRejectedCredentials', '');
+            return $balances;
         } finally {
             fclose($handle);
         }

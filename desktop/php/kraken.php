@@ -80,6 +80,20 @@ $equipments = eqLogic::byType($plugin->getId());
                                 <label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="isVisible"> {{Visible}}</label>
                             </div>
                         </div>
+                        <div class="form-group">
+                            <label class="col-sm-4 control-label" for="krakenAutoRefresh">{{Auto-actualisation}}</label>
+                            <div class="col-sm-7">
+                                <div class="input-group">
+                                    <input id="krakenAutoRefresh" type="text" class="eqLogicAttr form-control roundedLeft" data-l1key="configuration" data-l2key="autorefresh" placeholder="* * * * *">
+                                    <span class="input-group-btn">
+                                        <a class="btn btn-default cursor jeeHelper roundedRight" data-helper="cron" title="{{Assistant cron}}">
+                                            <i class="fas fa-question-circle"></i>
+                                        </a>
+                                    </span>
+                                </div>
+                                <p class="help-block">{{Laissez vide pour actualiser cet équipement toutes les minutes.}}</p>
+                            </div>
+                        </div>
                     </fieldset>
                     <fieldset class="col-lg-6" id="krakenCredentials">
                         <legend>{{Identifiants Kraken}}</legend>

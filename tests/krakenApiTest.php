@@ -10,7 +10,28 @@ namespace {
         return $message;
     }
 
-    class eqLogic {}
+    class eqLogic {
+        public static $equipments = [];
+
+        public static function byType($type, $onlyEnabled = false) {
+            return array_filter(self::$equipments, static function ($equipment) use ($onlyEnabled) {
+                return !$onlyEnabled || $equipment->getIsEnable();
+            });
+        }
+
+        public static function byId($id) {
+            return self::$equipments[$id] ?? null;
+        }
+    }
+
+    class jeedom {
+        public static $tmpFolder;
+        public static function getTmpFolder($plugin) { return self::$tmpFolder; }
+    }
+
+    class utils {
+        public static function decrypt($value) { return substr($value, 6); }
+    }
 
     class cmd {
         private $logicalId;
@@ -57,7 +78,8 @@ namespace Jeedom\Kraken {
     }
 
     function curl_exec($curl) {
-        return $GLOBALS['reply'];
+        $reply = $GLOBALS['reply'];
+        return $reply instanceof \Closure ? $reply($GLOBALS['requestUrl']) : $reply;
     }
 
     function curl_getinfo($curl, $option) {
@@ -72,10 +94,6 @@ namespace Jeedom\Kraken {
         $errorCode = 0;
         $error = '';
         return $GLOBALS['mockWebSocketClient'];
-    }
-
-    function stream_set_timeout($socket, $seconds, $microseconds = 0) {
-        return true;
     }
 
     function expect($expected, $actual, $message) {
@@ -136,6 +154,7 @@ namespace Jeedom\Kraken {
 
     function runMockWebSocketServer($socket) {
         try {
+            stream_set_timeout($socket, 10);
             $request = '';
             while (strpos($request, "\r\n\r\n") === false) {
                 $request .= readSocketBytes($socket, 1);
@@ -180,6 +199,39 @@ namespace Jeedom\Kraken {
         }
     }
 
+    function withMockWebSocketServer(callable $read) {
+        if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
+            throw new \RuntimeException('Les tests WebSocket nécessitent pcntl et les sockets Unix.');
+        }
+        $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        if ($sockets === false) {
+            throw new \RuntimeException('Impossible de créer le socket local du test WebSocket.');
+        }
+        $serverPid = pcntl_fork();
+        if ($serverPid === -1) {
+            fclose($sockets[0]);
+            fclose($sockets[1]);
+            throw new \RuntimeException('Impossible de démarrer le serveur WebSocket de test.');
+        }
+        if ($serverPid === 0) {
+            fclose($sockets[0]);
+            runMockWebSocketServer($sockets[1]);
+        }
+        fclose($sockets[1]);
+        $GLOBALS['mockWebSocketClient'] = $sockets[0];
+        try {
+            $result = $read();
+        } finally {
+            $GLOBALS['mockWebSocketClient'] = null;
+            if (is_resource($sockets[0])) {
+                fclose($sockets[0]);
+            }
+            pcntl_waitpid($serverPid, $serverStatus);
+        }
+        expect(true, pcntl_wifexited($serverStatus) && pcntl_wexitstatus($serverStatus) === 0, 'Échange WebSocket simulé complet');
+        return $result;
+    }
+
     function getMockBalances($response, $status = 200) {
         $GLOBALS['reply'] = $response;
         $GLOBALS['status'] = $status;
@@ -205,29 +257,10 @@ namespace Jeedom\Kraken {
     );
     expect([], getMockBalances('{"error":[],"result":{}}'), 'Un portefeuille vide est un relevé valide');
 
-    if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
-        throw new \RuntimeException('Les tests WebSocket nécessitent pcntl et les sockets Unix.');
-    }
-    $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-    if ($sockets === false) {
-        throw new \RuntimeException('Impossible de créer le socket local du test WebSocket.');
-    }
-    $serverPid = pcntl_fork();
-    if ($serverPid === -1) {
-        throw new \RuntimeException('Impossible de démarrer le serveur WebSocket de test.');
-    }
-    if ($serverPid === 0) {
-        fclose($sockets[0]);
-        runMockWebSocketServer($sockets[1]);
-    }
-    fclose($sockets[1]);
-    $GLOBALS['mockWebSocketClient'] = $sockets[0];
     $GLOBALS['reply'] = '{"error":[],"result":{"token":"fake-websocket-token","expires":900}}';
-    $walletBalances = Api::getWalletBalances('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376595');
-    $GLOBALS['mockWebSocketClient'] = null;
-    $serverStatus = 0;
-    pcntl_waitpid($serverPid, $serverStatus);
-    expect(true, pcntl_wifexited($serverStatus) && pcntl_wexitstatus($serverStatus) === 0, 'Échange WebSocket simulé complet');
+    $walletBalances = withMockWebSocketServer(static function () {
+        return Api::getWalletBalances('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376595');
+    });
     expect(
         ['DOT' => '7', 'ETH' => '0.875', 'SOL' => '4'],
         $walletBalances,
@@ -327,15 +360,20 @@ namespace Jeedom\Kraken {
     );
 
     $equipment = new class extends \kraken {
+        public $id = 1;
         public $enabled = false;
         public $config = [];
+        public $status = [];
         public $refreshCount = 0;
         public $failure = null;
         public $commands = [];
 
-        public function getId() { return 1; }
+        public function getId() { return $this->id; }
         public function getIsEnable() { return $this->enabled; }
         public function getConfiguration($key) { return $this->config[$key] ?? ''; }
+        public function setConfiguration($key, $value) { $this->config[$key] = $value; }
+        public function getStatus($key) { return $this->status[$key] ?? ''; }
+        public function setStatus($key, $value) { $this->status[$key] = $value; }
         public function getHumanName() { return 'Kraken Test'; }
         public function getCmd($type, $id = null) { return $id === null ? $this->commands : ($this->commands[$id] ?? null); }
 
@@ -410,6 +448,88 @@ namespace Jeedom\Kraken {
     expect(['EUR', 16548.0], [$total->getUnite(), $total->value], 'Un relevé incomplet n’écrase pas le dernier total ni son unité');
     $refreshValuation->invoke($equipment, ['EUR' => '25']);
     expect(['JPY', 0], [$total->getUnite(), $total->value], 'Un relevé sans crypto remet le total à zéro dans la devise choisie');
+
+    if (!class_exists(\Cron\CronExpression::class)) {
+        throw new \RuntimeException('Chargez la bibliothèque cron de Jeedom avec -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php.');
+    }
+    $isRefreshDue = new \ReflectionMethod(\kraken::class, 'isRefreshDue');
+    if (PHP_VERSION_ID < 80100) {
+        $isRefreshDue->setAccessible(true);
+    }
+    $firstMinute = new \DateTimeImmutable('2026-07-14 12:05:00');
+    $nextMinute = $firstMinute->modify('+1 minute');
+    $equipment->config = [];
+    expect([true, true], [
+        $isRefreshDue->invoke($equipment, $firstMinute),
+        $isRefreshDue->invoke($equipment, $nextMinute),
+    ], 'Un équipement existant sans horaire est dû chaque minute');
+    $equipment->config['autorefresh'] = '*/5 * * * *';
+    expect([true, false], [
+        $isRefreshDue->invoke($equipment, $firstMinute),
+        $isRefreshDue->invoke($equipment, $nextMinute),
+    ], 'Un horaire personnalisé est respecté');
+    $equipment->config['autorefresh'] = '5 12 14 7 * 2026';
+    expect([true, false], [
+        $isRefreshDue->invoke($equipment, $firstMinute),
+        $isRefreshDue->invoke($equipment, $firstMinute->modify('+1 year')),
+    ], 'L’année de l’assistant cron est respectée');
+    $equipment->config['autorefresh'] = '*/0 * * * *';
+    try {
+        $equipment->preSave();
+        throw new \LogicException('Un horaire invalide ne doit pas être enregistré.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'cron') !== false, 'L’horaire invalide est signalé à la sauvegarde');
+    }
+
+    $makeEquipment = static function (int $id, array $configuration) use ($equipment) {
+        $fixture = clone $equipment;
+        $fixture->id = $id;
+        $fixture->config = $configuration;
+        $fixture->commands = [];
+        return $fixture;
+    };
+    $credentials = ['walletCredentials' => 'crypt:' . json_encode(['fake-api-key', base64_encode('fake-secret-for-tests')])];
+    $valuationConfig = ['equipmentType' => 'valuation', 'walletId' => '2', 'quoteCurrency' => 'EUR'];
+    $source = $makeEquipment(2, $credentials + ['autorefresh' => '* * * * * 2000']);
+    $valuationA = $makeEquipment(3, $valuationConfig);
+    $valuationB = $makeEquipment(4, $valuationConfig);
+    $wallet = $makeEquipment(5, $credentials);
+    \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet];
+
+    $requests = [];
+    $GLOBALS['reply'] = static function ($url) use (&$requests) {
+        $requests[] = $url;
+        if ($url === 'https://api.kraken.com/0/private/Balance') {
+            return '{"error":[],"result":{"BTC":"0.5"}}';
+        }
+        if ($url === 'https://api.kraken.com/0/private/GetWebSocketsToken') {
+            return '{"error":[],"result":{"token":"fake-websocket-token","expires":900}}';
+        }
+        throw new \LogicException('Requête inattendue : ' . $url);
+    };
+    \jeedom::$tmpFolder = sys_get_temp_dir() . '/kraken-cron-test-' . bin2hex(random_bytes(8));
+    if (!mkdir(\jeedom::$tmpFolder, 0700)) {
+        throw new \RuntimeException('Impossible de créer le dossier de nonce pour les tests cron.');
+    }
+    try {
+        withMockWebSocketServer([\kraken::class, 'cron']);
+    } finally {
+        $nonceFile = \jeedom::$tmpFolder . '/nonce';
+        if (is_file($nonceFile)) {
+            unlink($nonceFile);
+        }
+        rmdir(\jeedom::$tmpFolder);
+    }
+    expect([
+        'https://api.kraken.com/0/private/GetWebSocketsToken',
+        'https://api.kraken.com/0/private/Balance',
+    ], $requests, 'Un seul relevé WebSocket partagé, et un appel REST pour le portefeuille dû');
+    expect(null, $source->getCmd('info', 'last_refresh'), 'La valorisation ne rafraîchit pas un portefeuille hors horaire');
+    expect('0.5', $wallet->getCmd('info', 'balance:BTC')->value ?? null, 'Le portefeuille dû actualise son solde REST');
+    expect([1548.0, 1548.0], [
+        $valuationA->getCmd('info', 'valuation_total')->value ?? null,
+        $valuationB->getCmd('info', 'valuation_total')->value ?? null,
+    ], 'Les deux valorisations dues utilisent le même relevé');
 
     echo "Tests Kraken OK.\n";
 }

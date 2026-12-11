@@ -7,7 +7,13 @@ Ce plugin, basé sur le [template Jeedom](https://github.com/jeedom/plugin-templ
 1. Copiez le contenu de ce projet dans le dossier `plugins/kraken` de votre installation Jeedom, puis activez **Kraken** dans **Plugins → Gestion des plugins**. Il faut Jeedom 4.4.20 ou une version ultérieure, PHP avec cURL et OpenSSL, et un accès HTTPS à `api.kraken.com` ainsi qu’au WebSocket sécurisé Kraken.
 2. Dans Kraken Pro, créez une [clé API dédiée](https://support.kraken.com/fr/articles/how-to-create-an-api-key-on-kraken-pro) et cochez **Interroger les fonds** (**Query Funds**) dans la section **Fonds**. Pour créer un équipement de valorisation Spot + Earn, activez aussi **Interface WebSocket** (**WebSocket interface → On**). N’activez aucune permission d’ordre, de dépôt ou de retrait. Les clés qui exigent un code 2FA à chaque appel API ne sont pas prises en charge ; ne désactivez pas la 2FA de connexion à votre compte.
 3. Dans Jeedom, ouvrez **Plugins → Organisation → Kraken** et ajoutez un équipement. Renseignez sa clé et son secret API, cochez **Activer**, puis sauvegardez. Cochez **Visible** uniquement si vous voulez afficher les soldes sur le tableau de bord.
-4. Les commandes de solde apparaissent dans l’onglet **Commandes** après la sauvegarde. L’actualisation se fait aussi toutes les cinq minutes si la tâche `cron5` est activée, ou à la demande avec **Actualiser**.
+4. Les commandes de solde apparaissent dans l’onglet **Commandes** après la sauvegarde. L’actualisation se fait aussi automatiquement ou à la demande avec **Actualiser**.
+
+## Régler l’auto-actualisation
+
+Dans l’onglet **Équipement**, le champ **Auto-actualisation** accepte une expression cron. Le bouton **?** ouvre l’assistant de Jeedom. Laissez le champ vide ou utilisez `* * * * *` pour une actualisation toutes les minutes (par défaut). Par exemple, `*/5 * * * *` actualise toutes les cinq minutes.
+
+Chaque portefeuille et chaque valorisation a son propre horaire. La tâche minute `cron` du plugin doit être activée dans Jeedom ; elle remplace l’ancienne tâche `cron5`. La sauvegarde et la commande **Actualiser** restent immédiates, quel que soit l’horaire choisi.
 
 ## Lecture des soldes
 
@@ -20,7 +26,7 @@ Ce plugin, basé sur le [template Jeedom](https://github.com/jeedom/plugin-templ
 ## Afficher la valeur de chaque crypto dans une autre devise
 
 1. Ajoutez un équipement **Kraken** et sélectionnez le type **Valorisation en devise**. Choisissez un portefeuille source déjà configuré et actif, puis la devise : EUR, USD, GBP, CAD, AUD, CHF ou JPY. Aucune clé API supplémentaire n’est nécessaire ; la clé source doit autoriser **Interroger les fonds** et avoir l’**Interface WebSocket** activée.
-2. Activez et sauvegardez le nouvel équipement. Le plugin relit le portefeuille source et crée les commandes numériques **Valeur BTC**, **Valeur ETH**, etc. Les deux équipements s’actualisent ensuite toutes les cinq minutes, avec une seule lecture des soldes du portefeuille par cycle.
+2. Activez et sauvegardez le nouvel équipement. Le plugin relit le portefeuille source et crée les commandes numériques **Valeur BTC**, **Valeur ETH**, etc. Lorsque plusieurs valorisations du même portefeuille sont dues à la même minute, elles partagent un seul relevé WebSocket.
 
 La valeur affichée est une estimation au dernier cours publié par Kraken, sans frais. Une paire directe est privilégiée ; à défaut, le plugin essaie des conversions intermédiaires. Pour la valorisation, Kraken WebSocket v2 fournit le solde total normalisé de chaque actif, agrégé entre Spot et Earn : les variantes et produits Earn pris en charge par Kraken sont ainsi inclus sans liste locale d’alias. Les commandes de solde de l’équipement source continuent d’utiliser l’API REST Balance. Les soldes en monnaies classiques sont exclus de la valorisation. La commande **Actifs sans cours** signale les cryptos sans conversion disponible : aucune valeur n’est inventée, et leur dernière estimation est conservée si elle existe. Si la permission WebSocket manque ou si la récupération des soldes ou des cours échoue, les estimations existantes sont conservées et l’erreur est inscrite dans le journal `kraken`.
 
@@ -30,4 +36,4 @@ La sauvegarde actualise aussi les valeurs après un changement de portefeuille s
 
 ## Test local
 
-Lancez `php tests/krakenApiTest.php` avec les extensions cURL, OpenSSL, pcntl et sockets. Le transport est simulé, sans connexion à Kraken.
+Lancez `php -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php tests/krakenApiTest.php` avec les extensions cURL, OpenSSL, pcntl et sockets. L’autoloader charge le moteur cron de Jeedom ; le transport est simulé, sans connexion à Kraken.
