@@ -245,9 +245,11 @@ class kraken extends eqLogic
     public function postAjax(): void
     {
         $hasAssetValues = $this->isValuation() || $this->isAllocation();
+        $refreshed = false;
         if ($this->getIsEnable() && ($hasAssetValues || $this->getConfiguration(self::CREDENTIALS) !== '')) {
             try {
                 $this->refresh();
+                $refreshed = true;
             } catch (RuntimeException $e) {
                 $message = __('Équipement sauvegardé, mais l’actualisation a échoué :', __FILE__) . ' ' . $e->getMessage();
                 if (!($e instanceof krakenRefreshDeferred)) {
@@ -256,8 +258,15 @@ class kraken extends eqLogic
                 throw new RuntimeException($message, 0, $e);
             }
         }
-        if ($hasAssetValues && $this->getConfiguration('sortAssetCommandsAtSave') == 1) {
-            $this->sortAssetCommands($this->isValuation() ? self::VALUE_PREFIX : self::ALLOCATION_PREFIX);
+        if ($hasAssetValues && !$refreshed) {
+            $this->sortAssetCommandsIfEnabled($this->isValuation() ? self::VALUE_PREFIX : self::ALLOCATION_PREFIX);
+        }
+    }
+
+    private function sortAssetCommandsIfEnabled(string $prefix): void
+    {
+        if ($this->getConfiguration('sortAssetCommandsAtSave') == 1) {
+            $this->sortAssetCommands($prefix);
         }
     }
 
@@ -344,6 +353,7 @@ class kraken extends eqLogic
         }
         $changed = $this->updateAssetCommands(self::ALLOCATION_PREFIX, __('Part', __FILE__), $percentages, '%');
         $this->updateRefreshDate();
+        $this->sortAssetCommandsIfEnabled(self::ALLOCATION_PREFIX);
         if ($changed && $this->hasAllocationPie()) {
             $this->refreshWidget();
         }
@@ -453,6 +463,7 @@ class kraken extends eqLogic
             $this->updateAssetCommand($totalCmd, $total, $currency);
         }
         $this->updateRefreshDate();
+        $this->sortAssetCommandsIfEnabled(self::VALUE_PREFIX);
     }
 
     private function updateAssetCommands(string $prefix, string $label, array $values, ?string $currency = null, array $unpriced = []): bool

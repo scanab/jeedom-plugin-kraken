@@ -17,7 +17,7 @@ Chaque portefeuille et chaque valorisation a son propre horaire. La tâche minut
 
 Si une autre actualisation est déjà en cours ou si l’équipement source est absent ou désactivé, le cron passe son tour sans entrée dans le journal. Les valeurs précédentes sont conservées et l’actualisation reprend à la prochaine échéance possible. À la sauvegarde, ces situations sont signalées à l’écran, pas dans le journal. Les autres erreurs d’actualisation restent journalisées.
 
-Sur les équipements **Valorisation en devise** et **Répartition en %**, l’option **Trier par valeur décroissante à la sauvegarde** est décochée par défaut. Elle ordonne les commandes par actif de la plus grande à la plus petite valeur, puis place **Dernière actualisation réussie** en dernier. Le tri est enregistré à la sauvegarde de l’équipement, pas lors des actualisations automatiques.
+Sur les équipements **Valorisation en devise** et **Répartition en %**, l’option **Trier par valeur décroissante à la sauvegarde** est décochée par défaut. Lorsqu’elle est activée, les commandes sont réordonnées par actif de la plus grande à la plus petite valeur à l’enregistrement et après chaque actualisation, avec **Dernière actualisation réussie** en dernier.
 
 ## Lecture des soldes
 

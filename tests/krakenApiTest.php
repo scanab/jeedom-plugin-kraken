@@ -576,8 +576,16 @@ namespace Jeedom\Kraken {
     expect(['JPY', 0], [$total->getUnite(), $total->value], 'Un portefeuille vide remet le total à zéro dans la devise choisie');
     expect(0, $equipment->getCmd('info', 'valuation_total')->getIsHistorized(), 'Une actualisation avec changement de devise ne réactive pas l’historisation');
     $equipment->config['quoteCurrency'] = 'USDT';
+    $equipment->config['sortAssetCommandsAtSave'] = '1';
+    $refreshValuation->invoke($equipment, ['BTC' => '0.5', 'USDT' => '10']);
+    $equipment->getCmd('info', 'valuation:BTC')->setOrder(1);
+    $equipment->getCmd('info', 'valuation:USDT')->setOrder(0);
     $refreshValuation->invoke($equipment, ['BTC' => '0.5', 'USDT' => '10']);
     expect(['USDT', 10010.0], [$total->getUnite(), $total->value], 'Le total Jeedom utilise la crypto de valorisation');
+    expect(true, $equipment->getCmd('info', 'valuation:BTC')->getOrder() < $equipment->getCmd('info', 'valuation:USDT')->getOrder(),
+        'Chaque actualisation retrie les valeurs par ordre décroissant');
+    expect(count($equipment->commands) - 1, $equipment->getCmd('info', 'last_refresh')->getOrder(),
+        'Chaque actualisation laisse la date de mise à jour en dernier');
 
     $equipment->config = [];
     try {
@@ -601,12 +609,17 @@ namespace Jeedom\Kraken {
     if (PHP_VERSION_ID < 80100) {
         $refreshAllocation->setAccessible(true);
     }
+    $equipment->config['sortAssetCommandsAtSave'] = '1';
     $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'EUR' => '4000']);
     expect([75.0, 25.0, '%'], [
         $equipment->getCmd('info', 'allocation:BTC')->value,
         $equipment->getCmd('info', 'allocation:EUR')->value,
         $equipment->getCmd('info', 'allocation:EUR')->getUnite(),
     ], 'Les parts incluent les devises et totalisent 100 %');
+    expect(true, $equipment->getCmd('info', 'allocation:BTC')->getOrder() < $equipment->getCmd('info', 'allocation:EUR')->getOrder(),
+        'Chaque actualisation retrie les parts par ordre décroissant');
+    expect(count($equipment->commands) - 1, $equipment->getCmd('info', 'last_refresh')->getOrder(),
+        'La date de dernière actualisation reste en dernier après le tri des parts');
     expect(1, $equipment->getCmd('info', 'allocation:BTC')->getIsHistorized(), 'Une nouvelle part est historisée par défaut');
     $standardWidget = $equipment->toHtml();
     expect(true, strpos($standardWidget, 'Commandes standard') !== false, 'Le camembert est désactivé par défaut');
@@ -715,6 +728,7 @@ namespace Jeedom\Kraken {
     };
     foreach (['valuation', 'allocation'] as $type) {
         $sortable = $makeEquipment(7, ['equipmentType' => $type]);
+        $sortable->enabled = false;
         $sortable->failure = null;
         $ids = ['refresh', 'last_refresh', $type . ':DOT', 'total_or_status', $type . ':SOL', $type . ':BTC'];
         $values = [null, '2026-07-14 12:05:00', '2', '9999', null, '10'];
