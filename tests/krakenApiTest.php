@@ -12,7 +12,10 @@ namespace {
 
     function isConnect() { return $GLOBALS['panelConnected']; }
     function init($name, $default = '') { return $GLOBALS['panelParams'][$name] ?? $default; }
-    function include_file($folder, $name, $type, $plugin) {}
+    function include_file($folder, $name, $type, $plugin = '') {
+        $prefix = $plugin === '' ? '' : 'plugins/' . $plugin . '/';
+        echo '<script src="core/php/getResource.php?file=' . $prefix . $folder . '/' . $type . '/' . $name . '.' . $type . '"></script>';
+    }
 
     class config {
         public static $panelEnabled;
@@ -786,6 +789,10 @@ namespace Jeedom\Kraken {
     $allocation->getCmd('info', 'allocation:SOL')->setIsHistorized(0);
     $valuationB->canRead = false;
     $panel = $renderPanel(['valuation' => '3']);
+    $coreUi = strpos($panel, 'file=desktop/common/js/ui.js');
+    $panelJs = strpos($panel, 'file=plugins/kraken/desktop/js/krakenPanel.js');
+    expect(true, $coreUi !== false && $panelJs !== false && $coreUi < $panelJs,
+        'Le panneau charge le gestionnaire natif de l’historique avant son script, même en accès direct');
     preg_match_all('/<section[^>]*data-history="([^"]+)"[^>]*>(.*?)<\/section>/s', $panel, $sections, PREG_SET_ORDER);
     $panelCommands = [];
     foreach ($sections as [, $key, $content]) {

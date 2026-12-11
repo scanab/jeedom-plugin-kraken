@@ -137,4 +137,7 @@ $escape = static function (string $text): string {
         <?php } ?>
     </div>
 </div>
-<?php include_file('desktop', 'krakenPanel', 'js', 'kraken'); ?>
+<?php
+include_file('desktop/common', 'ui', 'js');
+include_file('desktop', 'krakenPanel', 'js', 'kraken');
+?>
