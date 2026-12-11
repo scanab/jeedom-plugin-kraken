@@ -136,6 +136,7 @@ $equipments = eqLogic::byType($plugin->getId());
                                 <p class="help-block">{{Affiche une valeur estimée par actif, à partir des cours publics de Kraken.}}</p>
                                 <p id="krakenQuoteStatus" class="help-block" aria-live="polite"
                                     data-loading="{{Chargement des unités disponibles…}}"
+                                    data-busy="{{Une actualisation est en cours. Nouvelle tentative…}}"
                                     data-error="{{Impossible de charger les unités disponibles.}}"
                                     data-empty="{{Aucune unité de valorisation avec une paire directe pour ce portefeuille.}}"></p>
                             </div>

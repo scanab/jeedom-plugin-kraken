@@ -26,16 +26,27 @@
 
     status.textContent = status.dataset.loading
     try {
-      const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', {
-        method: 'POST',
-        body: new URLSearchParams({ action: 'getQuoteCurrencies', walletId: wallet.value })
-      })
-      if (!response.ok) throw new Error(status.dataset.error)
-      const data = await response.json()
-      if (request !== quoteRequest || !select.isConnected) return
-      if (data.state !== 'ok' || !Array.isArray(data.result)) {
-        throw new Error(typeof data.result === 'string' ? data.result : status.dataset.error)
+      let data
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', {
+          method: 'POST',
+          body: new URLSearchParams({ action: 'getQuoteCurrencies', walletId: wallet.value })
+        })
+        if (!response.ok) throw new Error(status.dataset.error)
+        data = await response.json()
+        if (request !== quoteRequest || !select.isConnected) return
+        if (data.state === 'ok' && Array.isArray(data.result)) break
+
+        const errorMessage = typeof data.result === 'string'
+          ? new DOMParser().parseFromString(data.result, 'text/html').body.textContent.trim()
+          : status.dataset.error
+        if (!/actualisation Kraken est déjà en cours/i.test(errorMessage) || attempt === 4) {
+          throw new Error(errorMessage || status.dataset.error)
+        }
+        status.textContent = status.dataset.busy
+        await new Promise(resolve => setTimeout(resolve, 500 * (2 ** attempt)))
       }
+      if (data.state !== 'ok' || !Array.isArray(data.result)) throw new Error(status.dataset.error)
 
       const quotes = new Set(data.result)
       if (savedQuote) quotes.add(savedQuote)
