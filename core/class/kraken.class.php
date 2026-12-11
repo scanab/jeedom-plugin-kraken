@@ -94,6 +94,21 @@ class kraken extends eqLogic
         }
     }
 
+    public function postAjax(): void
+    {
+        if (!$this->getIsEnable() || (!$this->isValuation() && $this->getConfiguration(self::CREDENTIALS) === '')) {
+            return;
+        }
+
+        try {
+            $this->refresh();
+        } catch (RuntimeException $e) {
+            $message = __('Équipement sauvegardé, mais l’actualisation a échoué :', __FILE__) . ' ' . $e->getMessage();
+            log::add('kraken', 'error', $this->getHumanName() . ' : ' . $message);
+            throw new RuntimeException($message, 0, $e);
+        }
+    }
+
     public function refresh(): void
     {
         if (!$this->getIsEnable()) {

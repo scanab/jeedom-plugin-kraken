@@ -7,23 +7,24 @@ Ce plugin, basé sur le [template Jeedom](https://github.com/jeedom/plugin-templ
 1. Copiez le contenu de ce projet dans le dossier `plugins/kraken` de votre installation Jeedom, puis activez **Kraken** dans **Plugins → Gestion des plugins**. Il faut Jeedom 4.4.20 ou une version ultérieure, PHP avec cURL et un accès HTTPS à `api.kraken.com`.
 2. Dans Kraken Pro, créez une [clé API dédiée](https://support.kraken.com/hc/en-us/articles/360000919966-How-to-create-an-API-key) avec uniquement **Funds permissions → Query** (« Query Funds »). Ne cochez aucune permission d’ordre, de dépôt ou de retrait. Les clés qui exigent un code 2FA à chaque appel API ne sont pas prises en charge ; ne désactivez pas la 2FA de connexion à votre compte.
 3. Dans Jeedom, ouvrez **Plugins → Organisation → Kraken** et ajoutez un équipement. Renseignez sa clé et son secret API, cochez **Activer**, puis sauvegardez. Cochez **Visible** uniquement si vous voulez afficher les soldes sur le tableau de bord.
-4. Dans l’onglet **Commandes**, cliquez sur **Tester** pour la commande **Actualiser**. Rechargez la page pour voir les commandes de solde nouvellement créées. L’actualisation se fait ensuite toutes les cinq minutes si la tâche `cron5` du plugin est activée.
+4. Les commandes de solde apparaissent dans l’onglet **Commandes** après la sauvegarde. L’actualisation se fait aussi toutes les cinq minutes si la tâche `cron5` est activée, ou à la demande avec **Actualiser**.
 
 ## Lecture des soldes
 
 - Chaque actif renvoyé par Kraken dispose d’une commande d’information numérique distincte, exprimée dans l’unité de l’actif. Les suffixes Kraken comme `.F` restent distincts de l’actif de base.
 - Un actif qui n’est plus présent dans un relevé réussi passe à zéro sans perdre sa commande. En cas d’échec, les derniers soldes restent affichés : vérifiez **Dernière actualisation réussie** et le journal `kraken`.
+- Si l’actualisation échoue à la sauvegarde, Jeedom affiche l’erreur mais conserve la configuration enregistrée. Un équipement désactivé n’est pas actualisé.
 - L’historisation est désactivée par défaut. Les soldes restent néanmoins des données sensibles : limitez les droits d’accès à l’équipement et aux journaux Jeedom.
 - La clé et le secret sont chiffrés au stockage. Les champs sont volontairement vides après la sauvegarde. Pour remplacer une clé, renseignez à nouveau les deux champs. Si Kraken rejette la clé ou la signature, l’actualisation automatique est suspendue pour ces identifiants ; corrigez-les ou relancez manuellement la commande **Actualiser**.
 
 ## Afficher la valeur de chaque crypto dans une autre devise
 
 1. Ajoutez un équipement **Kraken** et sélectionnez le type **Valorisation en devise**. Choisissez un portefeuille source déjà configuré et actif, puis la devise : EUR, USD, GBP, CAD, AUD, CHF ou JPY. Aucune clé API supplémentaire n’est nécessaire.
-2. Activez et sauvegardez le nouvel équipement. Dans l’onglet **Commandes**, testez **Actualiser** : le plugin relit le portefeuille source, puis crée une commande numérique **Valeur BTC**, **Valeur ETH**, etc. Rechargez la page pour les voir. Les deux équipements s’actualisent ensuite toutes les cinq minutes, avec une seule lecture des soldes du portefeuille par cycle.
+2. Activez et sauvegardez le nouvel équipement. Le plugin relit le portefeuille source et crée les commandes numériques **Valeur BTC**, **Valeur ETH**, etc. Les deux équipements s’actualisent ensuite toutes les cinq minutes, avec une seule lecture des soldes du portefeuille par cycle.
 
 La valeur affichée est une estimation au dernier cours publié par Kraken, sans frais. Une paire directe est privilégiée ; à défaut, le plugin essaie des conversions intermédiaires. Les positions Earn connues (`.B`, `.F`, `.M` et `.S`) sont regroupées avec leur crypto ; les soldes en monnaies classiques sont exclus. La commande **Actifs sans cours** signale les cryptos sans conversion disponible : aucune valeur n’est inventée, et leur dernière estimation est conservée si elle existe. Si la récupération des soldes ou des cours échoue, les estimations existantes sont conservées.
 
-Après un changement de portefeuille source ou de devise, relancez **Actualiser**. Pour historiser des valeurs dans plusieurs devises, créez un équipement distinct pour chacune afin de ne pas mélanger les unités dans un même historique.
+La sauvegarde actualise aussi les valeurs après un changement de portefeuille source ou de devise. Pour historiser des valeurs dans plusieurs devises, créez un équipement distinct pour chacune afin de ne pas mélanger les unités dans un même historique.
 
 ## Test local
 

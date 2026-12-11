@@ -9,11 +9,21 @@ namespace {
     function __($message, $file) {
         return $message;
     }
+
+    class eqLogic {}
+    class cmd {}
+
+    class log {
+        public static $messages = [];
+
+        public static function add($plugin, $level, $message) {
+            self::$messages[] = [$plugin, $level, $message];
+        }
+    }
 }
 
 namespace Jeedom\Kraken {
-    require_once __DIR__ . '/../core/class/krakenApi.class.php';
-    require_once __DIR__ . '/../core/class/krakenMarket.class.php';
+    require_once __DIR__ . '/../core/class/kraken.class.php';
 
     // Remplace le transport cURL : aucun appel réseau, aucune clé réelle.
     function curl_init($url) {
@@ -117,6 +127,46 @@ namespace Jeedom\Kraken {
     expect('https://api.kraken.com/0/public/Ticker?assetVersion=1', $GLOBALS['requestUrl'], 'Endpoint public de valorisation');
     expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Aucun identifiant envoyé à l’API publique');
     expect([[], []], Market::valueHoldings(['EUR' => '25', 'BTC' => '0'], 'EUR'), 'Aucune crypto détenue');
+
+    $equipment = new class extends \kraken {
+        public $enabled = false;
+        public $config = [];
+        public $refreshCount = 0;
+        public $failure = null;
+
+        public function getIsEnable() { return $this->enabled; }
+        public function getConfiguration($key) { return $this->config[$key] ?? ''; }
+        public function getHumanName() { return 'Kraken Test'; }
+
+        public function refresh(): void {
+            $this->refreshCount++;
+            if ($this->failure !== null) {
+                throw $this->failure;
+            }
+        }
+    };
+
+    $equipment->config = ['walletCredentials' => 'crypt:fake-credentials'];
+    $equipment->postAjax();
+    expect(0, $equipment->refreshCount, 'Un équipement désactivé n’est pas actualisé');
+    $equipment->enabled = true;
+    $equipment->postAjax();
+    expect(1, $equipment->refreshCount, 'Un portefeuille actif et configuré est actualisé à la sauvegarde');
+    $equipment->config = [];
+    $equipment->postAjax();
+    expect(1, $equipment->refreshCount, 'Un portefeuille sans identifiants n’est pas actualisé');
+    $equipment->config = ['equipmentType' => 'valuation', 'walletId' => '42', 'quoteCurrency' => 'EUR'];
+    $equipment->postAjax();
+    expect(2, $equipment->refreshCount, 'Une valorisation utilise son portefeuille source, sans clé propre');
+
+    $equipment->failure = new \RuntimeException('Kraken indisponible');
+    try {
+        $equipment->postAjax();
+        throw new \LogicException('Un échec d’actualisation à la sauvegarde doit être signalé.');
+    } catch (\RuntimeException $e) {
+        expect('Équipement sauvegardé, mais l’actualisation a échoué : Kraken indisponible', $e->getMessage(), 'Distinction entre sauvegarde et actualisation');
+        expect([['kraken', 'error', 'Kraken Test : ' . $e->getMessage()]], \log::$messages, 'Échec consigné dans le journal');
+    }
 
     echo "Tests Kraken OK.\n";
 }

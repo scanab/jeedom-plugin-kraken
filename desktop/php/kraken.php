@@ -128,7 +128,7 @@ $equipments = eqLogic::byType($plugin->getId());
                 </form>
             </div>
             <div class="tab-pane" id="commandtab" role="tabpanel">
-                <p>{{Les commandes par actif apparaissent après la première actualisation. Si nécessaire, rechargez la page pour les voir.}}</p>
+                <p>{{Les commandes par actif apparaissent après la sauvegarde d’un équipement actif et configuré. Si de nouveaux actifs apparaissent ensuite, rechargez la page pour les voir.}}</p>
                 <div class="table-responsive">
                     <table id="table_cmd" class="table table-bordered table-condensed"></table>
                 </div>
