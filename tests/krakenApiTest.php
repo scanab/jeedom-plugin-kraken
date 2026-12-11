@@ -152,7 +152,7 @@ namespace Jeedom\Kraken {
         }
     }
 
-    function runMockWebSocketServer($socket) {
+    function runMockWebSocketServer($socket, bool $duplicateAccept) {
         try {
             stream_set_timeout($socket, 10);
             $request = '';
@@ -164,10 +164,20 @@ namespace Jeedom\Kraken {
                 throw new \RuntimeException('Requête d’ouverture WebSocket incorrecte.');
             }
             $accept = base64_encode(sha1($keyMatch[1] . '258EAFA5-E914-47DA-95CA-C5AB0DC85B11', true));
+            $acceptHeader = 'Sec-WebSocket-Accept: ' . $accept . "\r\n";
             $handshake = "HTTP/1.1 101 Switching Protocols\r\n"
-                . "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                . 'Sec-WebSocket-Accept: ' . $accept . "\r\n\r\n";
+                . "Upgrade: websocket\r\nConnection: keep-alive\r\nConnection: Upgrade\r\n"
+                . "Set-Cookie: mock-a=1\r\nSet-Cookie: mock-b=2\r\n"
+                . $acceptHeader . ($duplicateAccept ? $acceptHeader : '') . "\r\n";
             fwrite($socket, $handshake);
+
+            if ($duplicateAccept) {
+                if (fread($socket, 1) !== '' || !feof($socket)) {
+                    throw new \LogicException('Aucune souscription ne doit être envoyée après une ouverture ambiguë.');
+                }
+                fclose($socket);
+                exit(0);
+            }
 
             $subscription = readClientFrame($socket);
             if ($subscription['opcode'] !== 1) {
@@ -199,7 +209,7 @@ namespace Jeedom\Kraken {
         }
     }
 
-    function withMockWebSocketServer(callable $read) {
+    function withMockWebSocketServer(callable $read, bool $duplicateAccept = false) {
         if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
             throw new \RuntimeException('Les tests WebSocket nécessitent pcntl et les sockets Unix.');
         }
@@ -215,7 +225,7 @@ namespace Jeedom\Kraken {
         }
         if ($serverPid === 0) {
             fclose($sockets[0]);
-            runMockWebSocketServer($sockets[1]);
+            runMockWebSocketServer($sockets[1], $duplicateAccept);
         }
         fclose($sockets[1]);
         $GLOBALS['mockWebSocketClient'] = $sockets[0];
@@ -273,6 +283,15 @@ namespace Jeedom\Kraken {
         $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER][2],
         'Signature de référence du jeton WebSocket'
     );
+
+    withMockWebSocketServer(static function () {
+        try {
+            WebSocketBalances::get('fake-websocket-token');
+            throw new \LogicException('Un en-tête Sec-WebSocket-Accept répété doit être refusé.');
+        } catch (\RuntimeException $e) {
+            expect(true, strpos($e->getMessage(), 'Impossible de vérifier') !== false, 'Ouverture ambiguë signalée');
+        }
+    }, true);
 
     expect(
         ['DOT' => '7', 'ETH' => '0.875', 'SOL' => '4'],

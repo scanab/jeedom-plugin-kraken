@@ -136,7 +136,7 @@ final class WebSocketBalances
         if ($lines === [] || !preg_match('/\AHTTP\/1\.[01] 101(?: Switching Protocols)?\z/', $lines[0])) {
             throw new RuntimeException(__('Kraken a refusé l’ouverture du WebSocket sécurisé.', __FILE__));
         }
-        $responseHeaders = [];
+        $responseHeaders = ['upgrade' => [], 'connection' => [], 'sec-websocket-accept' => []];
         foreach (array_slice($lines, 1) as $line) {
             $separator = strpos($line, ':');
             if ($separator === false) {
@@ -144,16 +144,15 @@ final class WebSocketBalances
             }
             $name = strtolower(trim(substr($line, 0, $separator)));
             if (isset($responseHeaders[$name])) {
-                throw new RuntimeException(__('En-tête d’ouverture du WebSocket Kraken dupliqué.', __FILE__));
+                $responseHeaders[$name][] = trim(substr($line, $separator + 1));
             }
-            $responseHeaders[$name] = trim(substr($line, $separator + 1));
         }
         $expectedAccept = base64_encode(sha1($key . '258EAFA5-E914-47DA-95CA-C5AB0DC85B11', true));
-        $upgrade = strtolower($responseHeaders['upgrade'] ?? '');
-        $connection = array_map('trim', explode(',', strtolower($responseHeaders['connection'] ?? '')));
-        $accept = $responseHeaders['sec-websocket-accept'] ?? '';
+        $upgrade = strtolower(implode(',', $responseHeaders['upgrade']));
+        $connection = array_map('trim', explode(',', strtolower(implode(',', $responseHeaders['connection']))));
+        $accept = $responseHeaders['sec-websocket-accept'];
         if ($upgrade !== 'websocket' || !in_array('upgrade', $connection, true)
-            || !hash_equals($expectedAccept, $accept)) {
+            || count($accept) !== 1 || !hash_equals($expectedAccept, $accept[0])) {
             throw new RuntimeException(__('Impossible de vérifier l’ouverture sécurisée du WebSocket Kraken.', __FILE__));
         }
     }
