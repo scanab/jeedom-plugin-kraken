@@ -36,6 +36,7 @@ namespace {
     class cmd {
         private $logicalId;
         private $unit;
+        private $isHistorized;
         public $type;
         public $subType;
         public $value;
@@ -44,6 +45,8 @@ namespace {
         public function getLogicalId() { return $this->logicalId; }
         public function setUnite($unit) { $this->unit = $unit; }
         public function getUnite() { return $this->unit; }
+        public function setIsHistorized($value) { $this->isHistorized = $value; }
+        public function getIsHistorized() { return $this->isHistorized; }
         public function setType($type) { $this->type = $type; }
         public function setSubType($subType) { $this->subType = $subType; }
         public function event($value) { $this->value = $value; }
@@ -477,12 +480,20 @@ namespace Jeedom\Kraken {
         [$total->type, $total->subType, $total->getUnite(), $total->value],
         'Le total inclut les cryptos stakées et les soldes en devises'
     );
+    expect([1, 1, 0, 0], [
+        $equipment->getCmd('info', 'valuation:BTC')->getIsHistorized(),
+        $total->getIsHistorized(),
+        $equipment->getCmd('info', 'unpriced_assets')->getIsHistorized(),
+        $equipment->getCmd('info', 'last_refresh')->getIsHistorized(),
+    ], 'Les valeurs et le total sont historisés à la création, pas les états textuels');
 
+    $total->setIsHistorized(0);
     $equipment->config['quoteCurrency'] = 'JPY';
     $refreshValuation->invoke($equipment, ['BTC' => '1', 'ZERO' => '3']);
     expect(['EUR', 16573.0], [$total->getUnite(), $total->value], 'Un relevé incomplet n’écrase pas le dernier total ni son unité');
     $refreshValuation->invoke($equipment, []);
     expect(['JPY', 0], [$total->getUnite(), $total->value], 'Un portefeuille vide remet le total à zéro dans la devise choisie');
+    expect(0, $equipment->getCmd('info', 'valuation_total')->getIsHistorized(), 'Une actualisation avec changement de devise ne réactive pas l’historisation');
     $equipment->config['quoteCurrency'] = 'USDT';
     $refreshValuation->invoke($equipment, ['BTC' => '0.5', 'USDT' => '10']);
     expect(['USDT', 10010.0], [$total->getUnite(), $total->value], 'Le total Jeedom utilise la crypto de valorisation');
@@ -515,6 +526,7 @@ namespace Jeedom\Kraken {
         $equipment->getCmd('info', 'allocation:EUR')->value,
         $equipment->getCmd('info', 'allocation:EUR')->getUnite(),
     ], 'Les parts incluent les devises et totalisent 100 %');
+    expect(1, $equipment->getCmd('info', 'allocation:BTC')->getIsHistorized(), 'Une nouvelle part est historisée par défaut');
     try {
         $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'ZERO' => '1']);
         throw new \LogicException('Une répartition incomplète doit être refusée.');
@@ -609,6 +621,7 @@ namespace Jeedom\Kraken {
     ], $requests, 'Un seul relevé WebSocket partagé, et un appel REST pour le portefeuille dû');
     expect(null, $source->getCmd('info', 'last_refresh'), 'La valorisation ne rafraîchit pas un portefeuille hors horaire');
     expect('0.5', $wallet->getCmd('info', 'balance:BTC')->value ?? null, 'Le portefeuille dû actualise son solde REST');
+    expect(1, $wallet->getCmd('info', 'balance:BTC')->getIsHistorized(), 'Un nouveau solde est historisé par défaut');
     expect([1548.0, 1548.0], [
         $valuationA->getCmd('info', 'valuation_total')->value ?? null,
         $valuationB->getCmd('info', 'valuation_total')->value ?? null,

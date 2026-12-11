@@ -379,7 +379,7 @@ class kraken extends eqLogic
         $cmd->setSubType($subType);
         $cmd->setUnite($unit);
         $cmd->setIsVisible(1);
-        $cmd->setIsHistorized(0);
+        $cmd->setIsHistorized($type === 'info' && $subType === 'numeric' ? 1 : 0);
         $cmd->save();
         return $cmd;
     }

@@ -20,7 +20,7 @@ Chaque portefeuille et chaque valorisation a son propre horaire. La tâche minut
 - Chaque actif renvoyé par Kraken dispose d’une commande d’information numérique distincte, exprimée dans l’unité de l’actif. Les suffixes Kraken comme `.F` restent distincts de l’actif de base.
 - Un actif qui n’est plus présent dans un relevé réussi passe à zéro sans perdre sa commande. En cas d’échec, les derniers soldes restent affichés : vérifiez **Dernière actualisation réussie** et le journal `kraken`.
 - Si l’actualisation échoue à la sauvegarde, Jeedom affiche l’erreur mais conserve la configuration enregistrée. Un équipement désactivé n’est pas actualisé.
-- L’historisation est désactivée par défaut. Les soldes restent néanmoins des données sensibles : limitez les droits d’accès à l’équipement et aux journaux Jeedom.
+- Les nouvelles commandes numériques (soldes, valeurs, total et parts) sont historisées par défaut. Pour désactiver l’historisation, décochez **Historiser** dans l’onglet **Commandes** et sauvegardez. Les actualisations et les mises à jour du plugin ne modifient pas ce réglage sur les commandes existantes. Les soldes sont des données sensibles : limitez les droits d’accès à l’équipement et aux journaux Jeedom.
 - La clé et le secret sont chiffrés au stockage. Les champs sont volontairement vides après la sauvegarde. Pour remplacer une clé, renseignez à nouveau les deux champs. Si Kraken rejette la clé ou la signature, l’actualisation automatique est suspendue pour ces identifiants ; corrigez-les ou relancez manuellement la commande **Actualiser**.
 
 ## Valoriser le portefeuille dans une devise ou une crypto
