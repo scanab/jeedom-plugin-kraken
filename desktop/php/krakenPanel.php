@@ -51,16 +51,28 @@ $historyCommands = static function (?kraken $equipment, string $logicalId, bool 
         $id = $cmd->getLogicalId();
         if (($isPrefix ? strpos($id, $logicalId) === 0 : $id === $logicalId)
             && $cmd->getSubType() === 'numeric' && $cmd->getIsVisible() && $cmd->getIsHistorized() == 1) {
-            $commands[(int) $cmd->getId()] = $cmd->getName();
+            $commands[(int) $cmd->getId()] = $cmd;
         }
     }
-    natcasesort($commands);
+    uasort($commands, static function (cmd $left, cmd $right): int {
+        $leftValue = $left->getCache('value');
+        $rightValue = $right->getCache('value');
+        $comparison = is_numeric($rightValue) <=> is_numeric($leftValue);
+        if ($comparison === 0 && is_numeric($leftValue)) {
+            $comparison = (float) $rightValue <=> (float) $leftValue;
+        }
+        return $comparison ?: strnatcasecmp($left->getName(), $right->getName());
+    });
     return $commands;
 };
+$values = $historyCommands($valuation, kraken::VALUE_PREFIX);
+$shares = $historyCommands($allocation, kraken::ALLOCATION_PREFIX);
 $charts = [
     'total' => ['{{Historique de la valeur totale}}', $historyCommands($valuation, kraken::VALUATION_TOTAL, false)],
-    'values' => ['{{Historique de la valeur par actif}}', $historyCommands($valuation, kraken::VALUE_PREFIX)],
-    'shares' => ['{{Évolution des parts (%) par actif}}', $historyCommands($allocation, kraken::ALLOCATION_PREFIX)],
+    'values' => ['{{Historique de la valeur par actif — aires empilées}}', $values],
+    'shares' => ['{{Évolution des parts (%) par actif — aires empilées}}', $shares],
+    'values-individual' => ['{{Historique de la valeur par actif}}', $values],
+    'shares-individual' => ['{{Évolution des parts (%) par actif}}', $shares],
     'balances' => ['{{Historique des soldes par actif}}', $historyCommands($wallet, kraken::BALANCE_PREFIX)],
 ];
 $noAllocation = '{{Aucune répartition active et accessible n’est liée à cette valorisation.}}';
@@ -110,7 +122,7 @@ $escape = static function (string $text): string {
                 <div class="panel panel-default">
                     <div class="panel-body">
                         <?php if ($commands === []) { ?>
-                            <?php if ($key === 'shares' && $allocation === null) { ?>
+                            <?php if (in_array($key, ['shares', 'shares-individual'], true) && $allocation === null) { ?>
                                 <p><?= $noAllocation ?></p>
                             <?php } elseif ($key === 'balances' && $wallet === null) { ?>
                                 <p>{{Le portefeuille source est indisponible.}}</p>
@@ -119,14 +131,19 @@ $escape = static function (string $text): string {
                             <?php } ?>
                         <?php } else { ?>
                             <?php if (in_array($key, ['total', 'values', 'shares'], true)) { ?>
-                                <?php foreach ($commands as $id => $name) { ?>
+                                <?php foreach ($commands as $id => $cmd) { ?>
                                     <input type="hidden" value="<?= $id ?>" data-history-command>
                                 <?php } ?>
                             <?php } else { ?>
                                 <label for="kraken-panel-<?= $key ?>-asset">{{Actif}}</label>
                                 <select id="kraken-panel-<?= $key ?>-asset" class="form-control input-sm" data-history-command>
-                                    <?php foreach ($commands as $id => $name) { ?>
-                                        <option value="<?= $id ?>"><?= $escape($name) ?></option>
+                                    <?php foreach ($commands as $id => $cmd) {
+                                        $value = $cmd->getCache('value');
+                                        $label = is_numeric($value)
+                                            ? trim($value . ' ' . $cmd->getUnite())
+                                            : __('Valeur indisponible', __FILE__);
+                                        ?>
+                                        <option value="<?= $id ?>"><?= $escape($cmd->getName() . ' (' . $label . ')') ?></option>
                                     <?php } ?>
                                 </select>
                             <?php } ?>

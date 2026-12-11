@@ -782,6 +782,8 @@ namespace Jeedom\Kraken {
     $valuationA->getCmd('info', 'valuation_total')->id = 101;
     $valuationA->getCmd('info', 'valuation:DOT')->id = 102;
     $valuationA->getCmd('info', 'valuation:ETH')->id = 105;
+    $valuationA->getCmd('info', 'valuation:DOT')->event(50);
+    $valuationA->getCmd('info', 'valuation:ETH')->event(1200);
     $valuationA->getCmd('info', 'valuation:SOL')->setIsHistorized(0);
     $wallet->getCmd('info', 'balance:BTC')->id = 103;
     $allocation->getCmd('info', 'allocation:DOT')->id = 104;
@@ -803,8 +805,19 @@ namespace Jeedom\Kraken {
         }
     }
     expect(2, substr_count($panel, 'data-history-stacked'), 'Seuls les historiques de valeur et de parts sont empilés');
-    expect(['total' => ['101'], 'values' => ['102', '105'], 'shares' => ['104'], 'balances' => ['103']],
+    expect([
+        'total' => ['101'], 'values' => ['105', '102'], 'shares' => ['104'],
+        'values-individual' => ['105', '102'], 'shares-individual' => ['104'], 'balances' => ['103'],
+    ],
         $panelCommands, 'Les courbes utilisent les commandes visibles et historisées des équipements liés');
+    expect(true, strpos($panel, '>Valeur ETH (1200 EUR)</option>') !== false,
+        'Le sélecteur indique la dernière valeur et son unité entre parenthèses');
+    expect(true, strpos($panel, '>Solde BTC (0.5 BTC)</option>') !== false,
+        'Le sélecteur des soldes indique aussi la dernière valeur');
+    $valuationA->getCmd('info', 'valuation:ETH')->event(null);
+    $withoutValue = $renderPanel(['valuation' => '3']);
+    expect(1, preg_match('/data-history="values-individual".*?value="102".*?value="105">Valeur ETH \(Valeur indisponible\)/s', $withoutValue),
+        'Un actif sans dernière valeur est proposé en dernier, sans inventer de valeur');
     expect(true, strpos($panel, '"selector":"#krakenPanelAllocation .kraken-allocation-chart"') !== false,
         'Le panneau affiche l’anneau même si le widget de l’équipement est désactivé');
     expect(false, strpos($panel, '<option value="4"') !== false, 'Une valorisation sans droit de lecture est omise');

@@ -50,7 +50,9 @@ Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le pannea
 
 Choisissez une valorisation active. Le panneau affiche l’historique de son total et de la valeur par actif, ainsi que l’historique des soldes de son portefeuille source. Pour afficher l’anneau et l’évolution des parts, liez un équipement **Répartition en %** actif à cette valorisation. Si plusieurs répartitions sont disponibles, choisissez celle à afficher. Il n’est pas nécessaire d’activer le camembert de la tuile.
 
-Les historiques de valeur et de parts affichent tous les actifs en aires empilées, classées par leur dernière valeur connue : la plus importante est en bas. Cliquez sur un actif dans la légende pour masquer ou réafficher sa courbe. Les parts restent exprimées en pourcentage du portefeuille, sans renormalisation des actifs restants. L’historique des soldes conserve un sélecteur d’actif pour ne pas additionner des unités différentes.
+Les historiques de valeur et de parts affichent tous les actifs en aires empilées, classées par leur dernière valeur connue : la plus importante est en bas. Cliquez sur un actif dans la légende pour masquer ou réafficher sa courbe. Les parts restent exprimées en pourcentage du portefeuille, sans renormalisation des actifs restants.
+
+Juste après ces deux graphiques, les historiques individuels de valeur et de parts permettent de choisir un seul actif. Les listes sont triées par dernière valeur décroissante et indiquent cette valeur et son unité entre parenthèses. Les actifs sans valeur disponible sont placés en dernier. L’historique des soldes conserve également son sélecteur d’actif, avec la dernière valeur, pour ne pas additionner des unités différentes.
 
 Les courbes utilisent les commandes visibles et historisées ainsi que la période d’affichage de l’historique configurée dans Jeedom. Les valeurs sont maintenues entre deux relevés pour aligner les historiques ; aucune valeur n’est inventée avant le premier relevé disponible. Les équipements auxquels vous n’avez pas accès ne figurent pas dans le panneau.
 
