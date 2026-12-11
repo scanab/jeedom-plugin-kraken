@@ -11,7 +11,7 @@ $equipments = eqLogic::byType($plugin->getId());
     <div class="col-xs-12 eqLogicThumbnailDisplay">
         <legend><i class="fas fa-cog"></i> {{Gestion}}</legend>
         <div class="eqLogicThumbnailContainer">
-            <div class="cursor eqLogicAction logoPrimary" data-action="add">
+            <div id="krakenAddEquipment" class="cursor logoPrimary">
                 <i class="fas fa-plus-circle"></i><br><span>{{Ajouter}}</span>
             </div>
             <div class="cursor eqLogicAction logoSecondary" data-action="gotoPluginConf">
@@ -57,8 +57,10 @@ $equipments = eqLogic::byType($plugin->getId());
                             <label class="col-sm-4 control-label" for="krakenEquipmentType">{{Type d’équipement}}</label>
                             <div class="col-sm-7">
                                 <select id="krakenEquipmentType" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="equipmentType">
-                                    <option value="">{{Portefeuille Kraken}}</option>
+                                    <option value="">{{Sélectionner un type}}</option>
+                                    <option value="wallet">{{Portefeuille Kraken}}</option>
                                     <option value="valuation">{{Valorisation en devise}}</option>
+                                    <option value="allocation">{{Répartition en %}}</option>
                                 </select>
                             </div>
                         </div>
@@ -95,7 +97,7 @@ $equipments = eqLogic::byType($plugin->getId());
                             </div>
                         </div>
                     </fieldset>
-                    <fieldset class="col-lg-6" id="krakenCredentials">
+                    <fieldset class="col-lg-6" id="krakenCredentials" hidden>
                         <legend>{{Identifiants Kraken}}</legend>
                         <div class="form-group">
                             <label class="col-sm-4 control-label" for="krakenApiKey">{{Clé API}}</label>
@@ -120,7 +122,7 @@ $equipments = eqLogic::byType($plugin->getId());
                                 <select id="krakenWallet" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="walletId">
                                     <option value="">{{Sélectionner un portefeuille}}</option>
                                     <?php foreach ($equipments as $equipment) { ?>
-                                        <?php if (!$equipment->isValuation()) { ?>
+                                        <?php if ($equipment->isWallet()) { ?>
                                             <option value="<?= (int) $equipment->getId() ?>"><?= htmlspecialchars($equipment->getHumanName(), ENT_QUOTES, 'UTF-8') ?></option>
                                         <?php } ?>
                                     <?php } ?>
@@ -139,6 +141,23 @@ $equipments = eqLogic::byType($plugin->getId());
                                     data-busy="{{Une actualisation est en cours. Nouvelle tentative…}}"
                                     data-error="{{Impossible de charger les unités disponibles.}}"
                                     data-empty="{{Aucune unité de valorisation avec une paire directe pour ce portefeuille.}}"></p>
+                            </div>
+                        </div>
+                    </fieldset>
+                    <fieldset class="col-lg-6" id="krakenAllocation" hidden>
+                        <legend>{{Répartition du portefeuille}}</legend>
+                        <div class="form-group">
+                            <label class="col-sm-4 control-label" for="krakenSourceValuation">{{Valorisation source}}</label>
+                            <div class="col-sm-7">
+                                <select id="krakenSourceValuation" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="valuationId">
+                                    <option value="">{{Sélectionner une valorisation}}</option>
+                                    <?php foreach ($equipments as $equipment) { ?>
+                                        <?php if ($equipment->isValuation()) { ?>
+                                            <option value="<?= (int) $equipment->getId() ?>"><?= htmlspecialchars($equipment->getHumanName(), ENT_QUOTES, 'UTF-8') ?></option>
+                                        <?php } ?>
+                                    <?php } ?>
+                                </select>
+                                <p class="help-block">{{Crée une commande en pourcentage par actif selon l’unité de la valorisation choisie.}}</p>
                             </div>
                         </div>
                     </fieldset>

@@ -6,7 +6,7 @@ Ce plugin, basé sur le [template Jeedom](https://github.com/jeedom/plugin-templ
 
 1. Copiez le contenu de ce projet dans le dossier `plugins/kraken` de votre installation Jeedom, puis activez **Kraken** dans **Plugins → Gestion des plugins**. Il faut Jeedom 4.4.20 ou une version ultérieure, PHP avec cURL et OpenSSL, et un accès HTTPS à `api.kraken.com` ainsi qu’au WebSocket sécurisé Kraken.
 2. Dans Kraken Pro, créez une [clé API dédiée](https://support.kraken.com/fr/articles/how-to-create-an-api-key-on-kraken-pro) et cochez **Interroger les fonds** (**Query Funds**) dans la section **Fonds**. Pour créer un équipement de valorisation Spot + Earn, activez aussi **Interface WebSocket** (**WebSocket interface → On**). N’activez aucune permission d’ordre, de dépôt ou de retrait. Les clés qui exigent un code 2FA à chaque appel API ne sont pas prises en charge ; ne désactivez pas la 2FA de connexion à votre compte.
-3. Dans Jeedom, ouvrez **Plugins → Organisation → Kraken** et ajoutez un équipement. Renseignez sa clé et son secret API, cochez **Activer**, puis sauvegardez. Cochez **Visible** uniquement si vous voulez afficher les soldes sur le tableau de bord.
+3. Dans Jeedom, ouvrez **Plugins → Organisation → Kraken** et ajoutez un équipement. Sélectionnez explicitement **Portefeuille Kraken**, renseignez sa clé et son secret API, cochez **Activer**, puis sauvegardez. Aucun type n’est choisi par défaut et la sauvegarde exige un choix. Les portefeuilles existants restent reconnus.
 4. Les commandes de solde apparaissent dans l’onglet **Commandes** après la sauvegarde. L’actualisation se fait aussi automatiquement ou à la demande avec **Actualiser**.
 
 ## Régler l’auto-actualisation
@@ -35,6 +35,12 @@ La valeur affichée est une estimation au dernier cours publié par Kraken, sans
 La commande numérique **Total** additionne les valeurs de tous les actifs, y compris les soldes en monnaies classiques. Elle apparaît à la première valorisation complète et indique zéro si le portefeuille est vide. Si **Actifs sans cours** n’indique pas **Aucun**, le dernier total complet reste affiché dans son unité d’origine.
 
 La sauvegarde actualise aussi les valeurs après un changement de portefeuille source ou de devise. Pour historiser des valeurs dans plusieurs devises, créez un équipement distinct pour chacune afin de ne pas mélanger les unités dans un même historique.
+
+## Répartition en pourcentage
+
+Créez un équipement **Répartition en %** et choisissez une **Valorisation source** active. Une commande **Part BTC**, **Part EUR**, etc. exprime la part de chaque actif (devises et cryptos) : valeur dans l’unité source ÷ total × 100. Aucune clé supplémentaire n’est nécessaire.
+
+La répartition relit les soldes selon son propre horaire et utilise l’unité configurée sur la valorisation source. Si un actif n’a pas de cours, les derniers pourcentages sont conservés et une erreur est signalée. Un portefeuille vide remet les parts existantes à zéro.
 
 ## Test local
 

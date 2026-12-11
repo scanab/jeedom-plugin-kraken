@@ -22,8 +22,9 @@ class kraken extends eqLogic
                 if (!$equipment->isRefreshDue($now)) {
                     continue;
                 }
-                $isValuation = $equipment->isValuation();
-                $source = $isValuation ? $equipment->getSourceWallet() : $equipment;
+                $valuation = $equipment->isAllocation() ? $equipment->getSourceValuation() : $equipment;
+                $isValuation = $valuation->isValuation();
+                $source = $isValuation ? $valuation->getSourceWallet() : $valuation;
                 $credentials = $source->getConfiguration(self::CREDENTIALS);
                 if ($credentials === '' || (is_string($credentials)
                     && $source->getStatus('krakenRejectedCredentials') === hash('sha256', $credentials))) {
@@ -44,7 +45,11 @@ class kraken extends eqLogic
                 if ($snapshots[$id] instanceof Exception) {
                     throw $snapshots[$id];
                 }
-                $equipment->refreshValuation($snapshots[$id]);
+                if ($equipment->isAllocation()) {
+                    $equipment->refreshAllocation($snapshots[$id]);
+                } else {
+                    $equipment->refreshValuation($snapshots[$id]);
+                }
             } catch (Exception $e) {
                 log::add('kraken', 'error', $equipment->getHumanName() . ' : ' . $e->getMessage());
             }
@@ -54,6 +59,17 @@ class kraken extends eqLogic
     public function isValuation(): bool
     {
         return $this->getConfiguration('equipmentType') === 'valuation';
+    }
+
+    public function isAllocation(): bool
+    {
+        return $this->getConfiguration('equipmentType') === 'allocation';
+    }
+
+    public function isWallet(): bool
+    {
+        return $this->getConfiguration('equipmentType') === 'wallet'
+            || ($this->getConfiguration('equipmentType') === '' && $this->getConfiguration(self::CREDENTIALS) !== '');
     }
 
     private function isRefreshDue(DateTimeImmutable $now): bool
@@ -93,15 +109,25 @@ class kraken extends eqLogic
         $this->setConfiguration('newApiSecret', null);
         $this->getRefreshSchedule();
 
-        if ($this->isValuation()) {
+        if ($this->getConfiguration('equipmentType') === '' && $this->isWallet()) {
+            $this->setConfiguration('equipmentType', 'wallet');
+        }
+        if (!in_array($this->getConfiguration('equipmentType'), ['wallet', 'valuation', 'allocation'], true)) {
+            throw new RuntimeException(__('Sélectionnez un type d’équipement Kraken.', __FILE__));
+        }
+        if ($this->isValuation() || $this->isAllocation()) {
             if ($this->getConfiguration(self::CREDENTIALS) !== '') {
                 throw new RuntimeException(__('Créez un équipement distinct pour la valorisation de ce portefeuille.', __FILE__));
             }
-            $this->getSourceWallet();
-            $this->getValuationCurrency();
+            if ($this->isAllocation()) {
+                $this->getSourceValuation();
+            } else {
+                $this->getSourceWallet();
+                $this->getValuationCurrency();
+            }
             return;
         }
-        if ($this->getConfiguration('equipmentType') !== '' || $this->getConfiguration('walletId') !== '') {
+        if ($this->getConfiguration('walletId') !== '' || $this->getConfiguration('valuationId') !== '') {
             throw new RuntimeException(__('Le type de cet équipement Kraken ne peut pas être modifié.', __FILE__));
         }
         if (!is_string($apiKey) || !is_string($apiSecret)) {
@@ -132,7 +158,7 @@ class kraken extends eqLogic
 
     public function postAjax(): void
     {
-        if (!$this->getIsEnable() || (!$this->isValuation() && $this->getConfiguration(self::CREDENTIALS) === '')) {
+        if (!$this->getIsEnable() || (!$this->isValuation() && !$this->isAllocation() && $this->getConfiguration(self::CREDENTIALS) === '')) {
             return;
         }
 
@@ -150,14 +176,47 @@ class kraken extends eqLogic
         if (!$this->getIsEnable()) {
             throw new RuntimeException(__('Activez l’équipement avant de l’actualiser.', __FILE__));
         }
-        if ($this->isValuation()) {
+        if ($this->isAllocation()) {
+            $this->refreshAllocation($this->getSourceValuation()->getSourceWallet()->refreshWallet(true));
+        } elseif ($this->isValuation()) {
             $this->getValuationCurrency();
             $source = $this->getSourceWallet();
             $source->refreshWallet();
             $this->refreshValuation($source->refreshWallet(true));
-        } else {
+        } elseif ($this->isWallet()) {
             $this->refreshWallet();
+        } else {
+            throw new RuntimeException(__('Sélectionnez un type d’équipement Kraken.', __FILE__));
         }
+    }
+
+    private function getSourceValuation(): self
+    {
+        $id = $this->getConfiguration('valuationId');
+        $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
+        if (!$source instanceof self || !$source->isValuation() || $source->getId() == $this->getId() || !$source->getIsEnable()) {
+            throw new RuntimeException(__('Sélectionnez un équipement de valorisation source actif.', __FILE__));
+        }
+        return $source;
+    }
+
+    private function refreshAllocation(array $balances): void
+    {
+        $source = $this->getSourceValuation();
+        [$values, $unpriced] = Market::valueHoldings($balances, $source->getValuationCurrency());
+        if ($unpriced !== []) {
+            throw new RuntimeException(__('Répartition non actualisée : certains actifs sont sans cours.', __FILE__));
+        }
+        $total = array_sum($values);
+        if (!is_finite($total) || $total < 0) {
+            throw new RuntimeException(__('Total invalide pour la répartition.', __FILE__));
+        }
+        $percentages = [];
+        foreach ($values as $asset => $value) {
+            $percentages[$asset] = $total > 0 ? ($value / $total) * 100 : 0.0;
+        }
+        $this->updateAssetCommands('allocation:', __('Part', __FILE__), $percentages, '%');
+        $this->updateRefreshDate();
     }
 
     private function getSourceWallet(): self
@@ -168,7 +227,7 @@ class kraken extends eqLogic
     private static function findSourceWallet($id, $excludedId = null): self
     {
         $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
-        if (!$source instanceof self || $source->isValuation() || ($excludedId !== null && $source->getId() == $excludedId)) {
+        if (!$source instanceof self || !$source->isWallet() || ($excludedId !== null && $source->getId() == $excludedId)) {
             throw new RuntimeException(__('Sélectionnez un portefeuille Kraken source, différent de cet équipement.', __FILE__));
         }
         if (!$source->getIsEnable()) {

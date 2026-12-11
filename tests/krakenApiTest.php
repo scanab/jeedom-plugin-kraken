@@ -487,6 +487,50 @@ namespace Jeedom\Kraken {
     $refreshValuation->invoke($equipment, ['BTC' => '0.5', 'USDT' => '10']);
     expect(['USDT', 10010.0], [$total->getUnite(), $total->value], 'Le total Jeedom utilise la crypto de valorisation');
 
+    $equipment->config = [];
+    try {
+        $equipment->preSave();
+        throw new \LogicException('Un type doit être choisi avant de sauvegarder.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'type') !== false, 'Le type vide est refusé');
+    }
+    $equipment->config = ['walletCredentials' => 'crypt:existing', 'newApiKey' => '', 'newApiSecret' => ''];
+    $equipment->preSave();
+    expect('wallet', $equipment->config['equipmentType'], 'Un portefeuille historique est conservé');
+
+    $valuationSource = clone $equipment;
+    $valuationSource->id = 20;
+    $valuationSource->config = ['equipmentType' => 'valuation', 'quoteCurrency' => 'EUR'];
+    \eqLogic::$equipments[20] = $valuationSource;
+    $equipment->config = ['equipmentType' => 'allocation', 'valuationId' => '20'];
+    $equipment->commands = [];
+    $equipment->preSave();
+    $refreshAllocation = new \ReflectionMethod(\kraken::class, 'refreshAllocation');
+    if (PHP_VERSION_ID < 80100) {
+        $refreshAllocation->setAccessible(true);
+    }
+    $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'EUR' => '4000']);
+    expect([75.0, 25.0, '%'], [
+        $equipment->getCmd('info', 'allocation:BTC')->value,
+        $equipment->getCmd('info', 'allocation:EUR')->value,
+        $equipment->getCmd('info', 'allocation:EUR')->getUnite(),
+    ], 'Les parts incluent les devises et totalisent 100 %');
+    try {
+        $refreshAllocation->invoke($equipment, ['BTC' => '0.5', 'ZERO' => '1']);
+        throw new \LogicException('Une répartition incomplète doit être refusée.');
+    } catch (\RuntimeException $e) {
+        expect(75.0, $equipment->getCmd('info', 'allocation:BTC')->value, 'Une erreur conserve les dernières parts');
+    }
+    $refreshAllocation->invoke($equipment, []);
+    expect('0', $equipment->getCmd('info', 'allocation:BTC')->value, 'Un portefeuille vide remet les parts à zéro');
+    $equipment->config['valuationId'] = '999';
+    try {
+        $equipment->preSave();
+        throw new \LogicException('Une répartition sans valorisation valide doit être refusée.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'valorisation source') !== false, 'La source de répartition est validée');
+    }
+
     if (!class_exists(\Cron\CronExpression::class)) {
         throw new \RuntimeException('Chargez la bibliothèque cron de Jeedom avec -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php.');
     }
@@ -532,7 +576,8 @@ namespace Jeedom\Kraken {
     $valuationA = $makeEquipment(3, $valuationConfig);
     $valuationB = $makeEquipment(4, $valuationConfig);
     $wallet = $makeEquipment(5, $credentials);
-    \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet];
+    $allocation = $makeEquipment(6, ['equipmentType' => 'allocation', 'valuationId' => '3']);
+    \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet, 6 => $allocation];
 
     $requests = [];
     $GLOBALS['reply'] = static function ($url) use (&$requests) {
@@ -568,6 +613,10 @@ namespace Jeedom\Kraken {
         $valuationA->getCmd('info', 'valuation_total')->value ?? null,
         $valuationB->getCmd('info', 'valuation_total')->value ?? null,
     ], 'Les deux valorisations dues utilisent le même relevé');
+    $parts = array_map(static function ($asset) use ($allocation) {
+        return $allocation->getCmd('info', 'allocation:' . $asset)->value;
+    }, ['DOT', 'ETH', 'SOL']);
+    expect(true, abs(array_sum($parts) - 100.0) < 0.000001, 'Le cron calcule les parts sur le relevé partagé');
 
     echo "Tests Kraken OK.\n";
 }

@@ -3,14 +3,16 @@
   const wallet = document.getElementById('krakenWallet')
   const credentials = document.getElementById('krakenCredentials')
   const valuation = document.getElementById('krakenValuation')
+  const allocation = document.getElementById('krakenAllocation')
   const select = document.getElementById('krakenQuoteCurrency')
   const status = document.getElementById('krakenQuoteStatus')
   let quoteRequest = 0
 
   function updateEquipmentFields() {
     const isValuation = type.value === 'valuation'
-    credentials.hidden = isValuation
+    credentials.hidden = type.value !== 'wallet'
     valuation.hidden = !isValuation
+    allocation.hidden = type.value !== 'allocation'
   }
 
   async function loadQuotes(savedQuote) {
@@ -69,9 +71,23 @@
   })
   wallet.addEventListener('change', () => loadQuotes())
 
+  document.getElementById('krakenAddEquipment').addEventListener('click', () => {
+    const form = document.querySelector('.eqLogic')
+    form.querySelectorAll('.eqLogicAttr').jeeValue('')
+    form.querySelector('[data-l1key="isEnable"]').checked = true
+    document.getElementById('table_cmd').querySelectorAll('.cmd').forEach(command => command.remove())
+    document.querySelectorAll('.eqLogicThumbnailDisplay').forEach(element => { element.style.display = 'none' })
+    form.style.display = ''
+    form.querySelector('a[href="#eqlogictab"]').click()
+    window.printEqLogic({ configuration: {} })
+  })
+
   window.printEqLogic = function (data) {
     const configuration = data.configuration
-    type.disabled = Boolean(configuration && (configuration.walletCredentials || configuration.walletId))
+    if (configuration && !configuration.equipmentType && configuration.walletCredentials) {
+      type.value = 'wallet'
+    }
+    type.disabled = Boolean(configuration && (configuration.walletCredentials || configuration.walletId || configuration.valuationId))
     updateEquipmentFields()
     loadQuotes(configuration && configuration.quoteCurrency)
   }
