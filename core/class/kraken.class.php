@@ -53,6 +53,8 @@ class kraken extends eqLogic
                 } else {
                     $equipment->refreshValuation($snapshots[$id]);
                 }
+            } catch (krakenRefreshDeferred $e) {
+                continue;
             } catch (Exception $e) {
                 log::add('kraken', 'error', $equipment->getHumanName() . ' : ' . $e->getMessage());
             }
@@ -250,7 +252,9 @@ class kraken extends eqLogic
             $this->refresh();
         } catch (RuntimeException $e) {
             $message = __('Équipement sauvegardé, mais l’actualisation a échoué :', __FILE__) . ' ' . $e->getMessage();
-            log::add('kraken', 'error', $this->getHumanName() . ' : ' . $message);
+            if (!($e instanceof krakenRefreshDeferred)) {
+                log::add('kraken', 'error', $this->getHumanName() . ' : ' . $message);
+            }
             throw new RuntimeException($message, 0, $e);
         }
     }
@@ -279,7 +283,7 @@ class kraken extends eqLogic
         $id = $this->getConfiguration('valuationId');
         $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
         if (!$source instanceof self || !$source->isValuation() || $source->getId() == $this->getId() || !$source->getIsEnable()) {
-            throw new RuntimeException(__('Sélectionnez un équipement de valorisation source actif.', __FILE__));
+            throw new krakenRefreshDeferred(__('Sélectionnez un équipement de valorisation source actif.', __FILE__));
         }
         return $source;
     }
@@ -315,10 +319,10 @@ class kraken extends eqLogic
     {
         $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
         if (!$source instanceof self || !$source->isWallet() || ($excludedId !== null && $source->getId() == $excludedId)) {
-            throw new RuntimeException(__('Sélectionnez un portefeuille Kraken source, différent de cet équipement.', __FILE__));
+            throw new krakenRefreshDeferred(__('Sélectionnez un portefeuille Kraken source, différent de cet équipement.', __FILE__));
         }
         if (!$source->getIsEnable()) {
-            throw new RuntimeException(__('Le portefeuille Kraken source doit être activé.', __FILE__));
+            throw new krakenRefreshDeferred(__('Le portefeuille Kraken source doit être activé.', __FILE__));
         }
         if ($source->getConfiguration(self::CREDENTIALS) === '') {
             throw new RuntimeException(__('Renseignez les identifiants API du portefeuille Kraken source.', __FILE__));
@@ -358,8 +362,11 @@ class kraken extends eqLogic
             throw new RuntimeException(__('Impossible d’ouvrir le fichier de nonce Kraken.', __FILE__));
         }
         try {
-            if (!flock($handle, LOCK_EX | LOCK_NB)) {
-                throw new RuntimeException(__('Une actualisation Kraken est déjà en cours. Réessayez dans quelques secondes.', __FILE__));
+            if (!flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                if ($wouldBlock) {
+                    throw new krakenRefreshDeferred(__('Une actualisation Kraken est déjà en cours. Réessayez dans quelques secondes.', __FILE__));
+                }
+                throw new RuntimeException(__('Impossible de verrouiller le fichier de nonce Kraken.', __FILE__));
             }
             $previous = stream_get_contents($handle);
             if ($previous === false || ($previous !== '' && !preg_match('/\A[0-9]{1,15}\z/', $previous))) {
@@ -472,6 +479,10 @@ class kraken extends eqLogic
         $cmd->save();
         return $cmd;
     }
+}
+
+class krakenRefreshDeferred extends RuntimeException
+{
 }
 
 class krakenCmd extends cmd

@@ -15,6 +15,8 @@ Dans l’onglet **Équipement**, le champ **Auto-actualisation** accepte une exp
 
 Chaque portefeuille et chaque valorisation a son propre horaire. La tâche minute `cron` du plugin doit être activée dans Jeedom ; elle remplace l’ancienne tâche `cron5`. La sauvegarde et la commande **Actualiser** restent immédiates, quel que soit l’horaire choisi.
 
+Si une autre actualisation est déjà en cours ou si l’équipement source est absent ou désactivé, le cron passe son tour sans entrée dans le journal. Les valeurs précédentes sont conservées et l’actualisation reprend à la prochaine échéance possible. À la sauvegarde, ces situations sont signalées à l’écran, pas dans le journal. Les autres erreurs d’actualisation restent journalisées.
+
 ## Lecture des soldes
 
 - Chaque actif renvoyé par Kraken dispose d’une commande d’information numérique distincte, exprimée dans l’unité de l’actif. Les suffixes Kraken comme `.F` restent distincts de l’actif de base.

@@ -733,10 +733,61 @@ namespace Jeedom\Kraken {
     if (!mkdir(\jeedom::$tmpFolder, 0700)) {
         throw new \RuntimeException('Impossible de créer le dossier de nonce pour les tests cron.');
     }
+    $nonceFile = \jeedom::$tmpFolder . '/nonce';
     try {
+        \log::$messages = [];
+        $lock = fopen($nonceFile, 'c+');
+        if ($lock === false) {
+            throw new \RuntimeException('Impossible d’ouvrir le verrou de test.');
+        }
+        try {
+            expect(true, flock($lock, LOCK_EX | LOCK_NB), 'Verrou détenu par une autre actualisation');
+            \kraken::cron();
+            expect([], $requests, 'Un verrou occupé reporte les actualisations sans appel Kraken');
+            expect([], \log::$messages, 'Un verrou occupé ne pollue pas le journal du cron');
+
+            try {
+                \kraken::getQuoteCurrencies('2');
+                throw new \LogicException('Un verrou occupé doit être signalé à la demande de devises.');
+            } catch (\RuntimeException $e) {
+                expect(true, strpos($e->getMessage(), 'déjà en cours') !== false, 'Le sélecteur conserve son message de reprise');
+                $wallet->failure = $e;
+            }
+            try {
+                $wallet->postAjax();
+                throw new \LogicException('Le report doit être signalé à la sauvegarde.');
+            } catch (\RuntimeException $e) {
+                expect(true, strpos($e->getMessage(), 'Équipement sauvegardé') === 0, 'La sauvegarde signale le report à l’écran');
+                expect([], \log::$messages, 'Le report à la sauvegarde n’est pas journalisé');
+            } finally {
+                $wallet->failure = null;
+            }
+        } finally {
+            fclose($lock);
+        }
+
         withMockWebSocketServer([\kraken::class, 'cron']);
+
+        $valuationA->enabled = false;
+        $valuationB->config['autorefresh'] = '* * * * * 2000';
+        $wallet->enabled = false;
+        \kraken::cron();
+        $allocation->config['valuationId'] = '999';
+        \kraken::cron();
+        expect(2, count($requests), 'Le cron ne tente pas de relire une valorisation source désactivée ou absente');
+        expect([], \log::$messages, 'Le cron ne journalise pas les répartitions en attente de leur source');
+        $allocation->config['valuationId'] = '3';
+        $valuationA->enabled = true;
+        unset($valuationB->config['autorefresh']);
+        $wallet->enabled = true;
+
+        expect(7, file_put_contents($nonceFile, 'invalid'), 'Préparation d’un nonce corrompu');
+        \eqLogic::$equipments = [5 => $wallet];
+        \kraken::cron();
+        expect([['kraken', 'error', 'Kraken Test : Impossible de lire le dernier nonce Kraken.']],
+            \log::$messages, 'Un vrai problème de nonce reste journalisé');
+        \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet, 6 => $allocation];
     } finally {
-        $nonceFile = \jeedom::$tmpFolder . '/nonce';
         if (is_file($nonceFile)) {
             unlink($nonceFile);
         }
