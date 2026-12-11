@@ -5,9 +5,12 @@ namespace Jeedom\Kraken;
 use RuntimeException;
 use stdClass;
 
+require_once __DIR__ . '/krakenWebSocket.class.php';
+
 final class Api
 {
     private const BALANCE_PATH = '/0/private/Balance';
+    private const WEBSOCKET_TOKEN_PATH = '/0/private/GetWebSocketsToken';
     public const INVALID_CREDENTIALS = 401;
 
     public static function decodeSecret(string $apiKey, string $apiSecret): string
@@ -23,19 +26,16 @@ final class Api
     public static function getBalances(string $apiKey, string $apiSecret, string $nonce): array
     {
         $secret = self::decodeSecret($apiKey, $apiSecret);
-        // Le nonce doit rester un entier JSON, même sur un système PHP 32 bits.
         $body = '{"nonce":' . $nonce . ',"assetVersion":1}';
-        $digest = hash('sha256', $nonce . $body, true);
-        $signature = base64_encode(hash_hmac('sha512', self::BALANCE_PATH . $digest, $secret, true));
         $result = self::request(self::BALANCE_PATH, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => $body,
             CURLOPT_HTTPHEADER => [
                 'Content-Type: application/json',
                 'API-Key: ' . $apiKey,
-                'API-Sign: ' . $signature,
+                'API-Sign: ' . self::sign(self::BALANCE_PATH, $nonce, $body, $secret),
             ],
-        ])->result ?? null;
+        ], __('La clé Kraken doit autoriser « Interroger les fonds » (Query Funds).', __FILE__))->result ?? null;
         if (!$result instanceof stdClass) {
             throw new RuntimeException(__('La réponse Kraken ne contient pas de liste de soldes valide.', __FILE__));
         }
@@ -50,6 +50,34 @@ final class Api
             $balances[$asset] = $amount;
         }
         return $balances;
+    }
+
+    /** @return array<string, string> Solde total par actif, agrégé par Kraken entre Spot et Earn. */
+    public static function getWalletBalances(string $apiKey, string $apiSecret, string $nonce): array
+    {
+        $secret = self::decodeSecret($apiKey, $apiSecret);
+        // Le nonce doit rester un entier JSON, même sur un système PHP 32 bits.
+        $body = '{"nonce":' . $nonce . '}';
+        $result = self::request(self::WEBSOCKET_TOKEN_PATH, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'API-Key: ' . $apiKey,
+                'API-Sign: ' . self::sign(self::WEBSOCKET_TOKEN_PATH, $nonce, $body, $secret),
+            ],
+        ], __('Activez « Interface WebSocket » (WebSocket interface - On) sur la clé Kraken.', __FILE__))->result ?? null;
+        if (!$result instanceof stdClass || !isset($result->token)
+            || !is_string($result->token) || $result->token === '') {
+            throw new RuntimeException(__('Kraken n’a pas fourni de jeton WebSocket valide.', __FILE__));
+        }
+        return WebSocketBalances::get($result->token);
+    }
+
+    private static function sign(string $path, string $nonce, string $body, string $secret): string
+    {
+        $digest = hash('sha256', $nonce . $body, true);
+        return base64_encode(hash_hmac('sha512', $path . $digest, $secret, true));
     }
 
     /** @return array<string, float> Dernier cours par paire, avec les symboles publics Kraken. */
@@ -81,7 +109,7 @@ final class Api
         return $prices = $quotes;
     }
 
-    private static function request(string $path, array $options = []): stdClass
+    private static function request(string $path, array $options = [], string $permissionMessage = ''): stdClass
     {
         if (!extension_loaded('curl')) {
             throw new RuntimeException(__('L’extension PHP cURL est requise.', __FILE__));
@@ -106,13 +134,13 @@ final class Api
             if ($status !== 200) {
                 throw new RuntimeException(__('Kraken a répondu avec le statut HTTP :', __FILE__) . ' ' . $status);
             }
-            return self::readResponse($response);
+            return self::readResponse($response, $permissionMessage);
         } finally {
             curl_close($curl);
         }
     }
 
-    private static function readResponse(string $response): stdClass
+    private static function readResponse(string $response, string $permissionMessage): stdClass
     {
         $data = json_decode($response);
         if (!is_object($data) || !isset($data->error) || !is_array($data->error)) {
@@ -123,7 +151,9 @@ final class Api
                 throw new RuntimeException(__('Clé API ou secret refusé par Kraken. Vérifiez les identifiants, puis relancez l’actualisation.', __FILE__), self::INVALID_CREDENTIALS);
             }
             if (in_array('EGeneral:Permission denied', $data->error, true)) {
-                throw new RuntimeException(__('La clé Kraken doit autoriser « Query Funds ».', __FILE__));
+                throw new RuntimeException($permissionMessage !== ''
+                    ? $permissionMessage
+                    : __('Kraken a refusé la requête faute de permissions.', __FILE__));
             }
             if (in_array('EAPI:Invalid nonce', $data->error, true)) {
                 throw new RuntimeException(__('Nonce refusé par Kraken. Vérifiez l’horloge de Jeedom et utilisez une clé dédiée.', __FILE__));

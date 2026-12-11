@@ -67,9 +67,116 @@ namespace Jeedom\Kraken {
     function curl_close($curl) {
     }
 
+    function stream_socket_client($address, &$errorCode, &$error, $timeout, $flags, $context = null) {
+        expect('tls://ws-auth.kraken.com:443', $address, 'Endpoint du WebSocket privé Kraken');
+        $errorCode = 0;
+        $error = '';
+        return $GLOBALS['mockWebSocketClient'];
+    }
+
+    function stream_set_timeout($socket, $seconds, $microseconds = 0) {
+        return true;
+    }
+
     function expect($expected, $actual, $message) {
         if ($expected !== $actual) {
             throw new \LogicException($message . ': ' . var_export($actual, true));
+        }
+    }
+
+    function readSocketBytes($socket, $length) {
+        $data = '';
+        while (strlen($data) < $length) {
+            $chunk = fread($socket, $length - strlen($data));
+            if ($chunk === false || $chunk === '') {
+                throw new \RuntimeException('Le serveur WebSocket de test a perdu la connexion.');
+            }
+            $data .= $chunk;
+        }
+        return $data;
+    }
+
+    function readClientFrame($socket) {
+        $header = readSocketBytes($socket, 2);
+        $first = ord($header[0]);
+        $second = ord($header[1]);
+        if (($second & 0x80) === 0) {
+            throw new \RuntimeException('La trame cliente n’est pas masquée.');
+        }
+        $length = $second & 0x7f;
+        if ($length === 126) {
+            $length = unpack('n', readSocketBytes($socket, 2))[1];
+        } elseif ($length === 127) {
+            $extended = unpack('Nhigh/Nlow', readSocketBytes($socket, 8));
+            if ($extended['high'] !== 0) {
+                throw new \RuntimeException('La trame cliente de test est trop volumineuse.');
+            }
+            $length = $extended['low'];
+        }
+        $mask = readSocketBytes($socket, 4);
+        $payload = readSocketBytes($socket, $length);
+        $maskStream = substr(str_repeat($mask, (int) ceil($length / 4)), 0, $length);
+        return ['opcode' => $first & 0x0f, 'payload' => $payload ^ $maskStream];
+    }
+
+    function writeServerFrame($socket, $opcode, $payload) {
+        $length = strlen($payload);
+        $header = chr(0x80 | $opcode);
+        if ($length <= 125) {
+            $header .= chr($length);
+        } elseif ($length <= 65535) {
+            $header .= chr(126) . pack('n', $length);
+        } else {
+            $header .= chr(127) . pack('NN', 0, $length);
+        }
+        if (fwrite($socket, $header . $payload) !== strlen($header . $payload)) {
+            throw new \RuntimeException('Impossible d’écrire une trame WebSocket de test.');
+        }
+    }
+
+    function runMockWebSocketServer($socket) {
+        try {
+            $request = '';
+            while (strpos($request, "\r\n\r\n") === false) {
+                $request .= readSocketBytes($socket, 1);
+            }
+            if (strpos($request, "GET /v2 HTTP/1.1\r\n") !== 0
+                || !preg_match('/^Sec-WebSocket-Key: ([^\r\n]+)/mi', $request, $keyMatch)) {
+                throw new \RuntimeException('Requête d’ouverture WebSocket incorrecte.');
+            }
+            $accept = base64_encode(sha1($keyMatch[1] . '258EAFA5-E914-47DA-95CA-C5AB0DC85B11', true));
+            $handshake = "HTTP/1.1 101 Switching Protocols\r\n"
+                . "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                . 'Sec-WebSocket-Accept: ' . $accept . "\r\n\r\n";
+            fwrite($socket, $handshake);
+
+            $subscription = readClientFrame($socket);
+            if ($subscription['opcode'] !== 1) {
+                throw new \RuntimeException('La souscription WebSocket doit être une trame texte.');
+            }
+            $subscription = json_decode($subscription['payload']);
+            if ($subscription->method !== 'subscribe'
+                || $subscription->params->channel !== 'balances'
+                || $subscription->params->snapshot !== true
+                || $subscription->params->token !== 'fake-websocket-token') {
+                throw new \RuntimeException('La souscription au canal balances est incorrecte.');
+            }
+            writeServerFrame($socket, 1, '{"method":"subscribe","result":{"channel":"balances"},"success":true}');
+            writeServerFrame($socket, 9, 'probe');
+            $pong = readClientFrame($socket);
+            if ($pong['opcode'] !== 10 || $pong['payload'] !== 'probe') {
+                throw new \RuntimeException('Le client n’a pas répondu au ping WebSocket.');
+            }
+            writeServerFrame($socket, 1, '{"channel":"balances","type":"snapshot","data":['
+                . '{"asset":"DOT","balance":7,"wallets":[{"type":"spot","balance":1},{"type":"earn","balance":6}]},'
+                . '{"asset":"ETH","balance":0.875,"wallets":[{"type":"spot","balance":0.25},{"type":"earn","balance":0.625}]},'
+                . '{"asset":"SOL","balance":4,"wallets":[{"type":"earn","balance":4}]}]}');
+            fclose($socket);
+            exit(0);
+        } catch (\Throwable $e) {
+            fwrite(STDERR, $e->getMessage() . "\n");
+            fclose($socket);
+            exit(1);
         }
     }
 
@@ -98,6 +205,63 @@ namespace Jeedom\Kraken {
     );
     expect([], getMockBalances('{"error":[],"result":{}}'), 'Un portefeuille vide est un relevé valide');
 
+    if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
+        throw new \RuntimeException('Les tests WebSocket nécessitent pcntl et les sockets Unix.');
+    }
+    $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    if ($sockets === false) {
+        throw new \RuntimeException('Impossible de créer le socket local du test WebSocket.');
+    }
+    $serverPid = pcntl_fork();
+    if ($serverPid === -1) {
+        throw new \RuntimeException('Impossible de démarrer le serveur WebSocket de test.');
+    }
+    if ($serverPid === 0) {
+        fclose($sockets[0]);
+        runMockWebSocketServer($sockets[1]);
+    }
+    fclose($sockets[1]);
+    $GLOBALS['mockWebSocketClient'] = $sockets[0];
+    $GLOBALS['reply'] = '{"error":[],"result":{"token":"fake-websocket-token","expires":900}}';
+    $walletBalances = Api::getWalletBalances('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376595');
+    $GLOBALS['mockWebSocketClient'] = null;
+    $serverStatus = 0;
+    pcntl_waitpid($serverPid, $serverStatus);
+    expect(true, pcntl_wifexited($serverStatus) && pcntl_wexitstatus($serverStatus) === 0, 'Échange WebSocket simulé complet');
+    expect(
+        ['DOT' => '7', 'ETH' => '0.875', 'SOL' => '4'],
+        $walletBalances,
+        'Le solde agrégé de Kraken est utilisé sans additionner Spot et Earn une seconde fois'
+    );
+    expect('https://api.kraken.com/0/private/GetWebSocketsToken', $GLOBALS['requestUrl'], 'Endpoint privé du jeton WebSocket');
+    expect('{"nonce":1616492376595}', $GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], 'Nonce du jeton WebSocket');
+    expect(
+        'API-Sign: 2/94i7ac6nfbNZKgCpxglX5kal5v8uBsfv2tF5i/oox8iD3uufoIuokCS+lXJdtDymF6P0ox7WDQQStDNSP95g==',
+        $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER][2],
+        'Signature de référence du jeton WebSocket'
+    );
+
+    expect(
+        ['DOT' => '7', 'ETH' => '0.875', 'SOL' => '4'],
+        WebSocketBalances::parseSnapshot('{"channel":"balances","type":"snapshot","data":['
+            . '{"asset":"DOT","balance":7,"wallets":[{"type":"spot","balance":1},{"type":"earn","balance":6}]},'
+            . '{"asset":"ETH","balance":0.875,"wallets":[{"type":"spot","balance":0.25},{"type":"earn","balance":0.625}]},'
+            . '{"asset":"SOL","balance":4,"wallets":[{"type":"earn","balance":4}]}]}'),
+        'Instantané valide normalisé sans doubler les soldes Earn'
+    );
+    foreach ([
+        '{"channel":"balances","type":"update","data":[]}',
+        '{"channel":"balances","type":"snapshot","data":[{"asset":"BTC","balance":"NaN"}]}',
+        '{"channel":"balances","type":"snapshot","data":[{"asset":"BTC","balance":1},{"asset":"BTC","balance":2}]}',
+    ] as $invalidSnapshot) {
+        try {
+            WebSocketBalances::parseSnapshot($invalidSnapshot);
+            throw new \LogicException('Un instantané incomplet ou ambigu ne doit pas être accepté.');
+        } catch (\RuntimeException $e) {
+            expect(true, strpos($e->getMessage(), 'invalide') !== false, 'Instantané WebSocket invalide signalé');
+        }
+    }
+
     $failures = [
         // Erreur HTTP, même si le corps ressemble à un relevé valide.
         ['{"error":[],"result":{}}', 503, 0, '503'],
@@ -115,6 +279,13 @@ namespace Jeedom\Kraken {
             expect(true, strpos($e->getMessage(), $message) !== false, 'Message de l’erreur');
         }
     }
+    $GLOBALS['reply'] = '{"error":["EGeneral:Permission denied"]}';
+    try {
+        Api::getWalletBalances('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376596');
+        throw new \LogicException('Une permission WebSocket manquante doit être signalée.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'WebSocket interface - On') !== false, 'Permission WebSocket manquante expliquée');
+    }
 
     $GLOBALS['status'] = 200;
     $GLOBALS['reply'] = '{"error":[],"result":{"BTC/EUR":{"c":"25000"}}}';
@@ -128,8 +299,10 @@ namespace Jeedom\Kraken {
     $GLOBALS['reply'] = json_encode(['error' => [], 'result' => [
         'BTC/EUR' => ['c' => ['24000', '1']],
         'BTC/USD' => ['c' => ['26000', '1']],
+        'DOT/EUR' => ['c' => ['4', '1']],
         'ETH/USD' => ['c' => ['1600', '1']],
         'EUR/USD' => ['c' => ['1.25', '1']],
+        'SOL/EUR' => ['c' => ['100', '1']],
         'USD/JPY' => ['c' => ['150', '1']],
         'ZERO/EUR' => ['c' => ['0', '1']],
     ]]);
@@ -147,6 +320,11 @@ namespace Jeedom\Kraken {
     expect('https://api.kraken.com/0/public/Ticker?assetVersion=1', $GLOBALS['requestUrl'], 'Endpoint public de valorisation');
     expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Aucun identifiant envoyé à l’API publique');
     expect([[], []], Market::valueHoldings(['EUR' => '25', 'BTC' => '0'], 'EUR'), 'Aucune crypto détenue');
+    expect(
+        [[], ['DOT99' => true, 'DOT28' => true, 'ETH2' => true, 'SOL03' => true]],
+        Market::valueHoldings(['DOT99' => '1', 'DOT28' => '1', 'ETH2.S' => '1', 'SOL03' => '1'], 'EUR'),
+        'Les anciens symboles non normalisés ne sont pas assimilés à un actif par une liste codée en dur'
+    );
 
     $equipment = new class extends \kraken {
         public $enabled = false;
@@ -204,17 +382,32 @@ namespace Jeedom\Kraken {
     expect(null, $equipment->getCmd('info', 'valuation_total'), 'Pas de total partiel au premier relevé');
 
     unset($holdings['ZERO']);
-    $refreshValuation->invoke($equipment, $holdings);
+    $refreshValuation->invoke($equipment, [
+        'BTC' => '0.625',
+        'DOT' => '7',
+        'ETH' => '0.875',
+        'SOL' => '4',
+    ]);
+    expect(
+        [28.0, 1120.0, 400.0],
+        [
+            $equipment->getCmd('info', 'valuation:DOT')->value ?? null,
+            $equipment->getCmd('info', 'valuation:ETH')->value ?? null,
+            $equipment->getCmd('info', 'valuation:SOL')->value ?? null,
+        ],
+        'Les soldes Kraken normalisés de Spot et Earn sont valorisés par actif'
+    );
+    expect('Aucun', $equipment->getCmd('info', 'unpriced_assets')->value, 'Les trois positions de staking ont un cours');
     $total = $equipment->getCmd('info', 'valuation_total');
     expect(
-        ['info', 'numeric', 'EUR', 15320.0],
+        ['info', 'numeric', 'EUR', 16548.0],
         [$total->type, $total->subType, $total->getUnite(), $total->value],
-        'Le total est une commande numérique qui additionne les valeurs des cryptos, hors soldes en devises'
+        'Le total inclut les cryptos stakées mais pas les soldes en devises'
     );
 
     $equipment->config['quoteCurrency'] = 'JPY';
     $refreshValuation->invoke($equipment, ['BTC' => '1', 'ZERO' => '3']);
-    expect(['EUR', 15320.0], [$total->getUnite(), $total->value], 'Un relevé incomplet n’écrase pas le dernier total ni son unité');
+    expect(['EUR', 16548.0], [$total->getUnite(), $total->value], 'Un relevé incomplet n’écrase pas le dernier total ni son unité');
     $refreshValuation->invoke($equipment, ['EUR' => '25']);
     expect(['JPY', 0], [$total->getUnite(), $total->value], 'Un relevé sans crypto remet le total à zéro dans la devise choisie');
 

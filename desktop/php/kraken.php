@@ -93,7 +93,8 @@ $equipments = eqLogic::byType($plugin->getId());
                             <label class="col-sm-4 control-label" for="krakenApiSecret">{{Secret API}}</label>
                             <div class="col-sm-7">
                                 <input id="krakenApiSecret" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="newApiSecret" type="password" autocomplete="new-password">
-                                <p class="help-block">{{Utilisez une clé dédiée avec la seule permission « Query Funds ». Laissez les deux champs vides pour conserver les identifiants existants.}}</p>
+                                <p class="help-block">{{Dans Kraken Pro, utilisez une clé dédiée et cochez « Interroger les fonds » (Query Funds) dans la section « Fonds ». Pour la valorisation Spot + Earn, activez aussi « Interface WebSocket » (WebSocket interface - On).}}</p>
+                                <p class="help-block">{{N’activez aucune permission d’ordre, de dépôt ou de retrait. Laissez les deux champs vides pour conserver les identifiants existants.}}</p>
                             </div>
                         </div>
                     </fieldset>
