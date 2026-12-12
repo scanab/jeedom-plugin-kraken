@@ -179,6 +179,7 @@ $escape = static function (string $text): string {
              data-as-of="{{Bilan calculé au}}"
              data-error="{{Impossible de calculer le bilan fiscal Kraken.}}"
              data-provisional="{{Provisoire}}"
+             data-before-tax-regime="{{Hors régime 2086}}"
              data-unavailable="{{Indisponible}}"
              data-no-sales="{{Aucune cession repérée}}"
              data-incomplete="{{Données incomplètes}}"
@@ -191,7 +192,7 @@ $escape = static function (string $text): string {
         <p class="alert alert-warning">{{Estimation à vérifier, pas une déclaration ni un calcul de l’impôt. Le régime prend en compte tout le portefeuille crypto du foyer fiscal, toutes plateformes et tous wallets confondus. Cet onglet ne lit que le compte Spot Kraken par défaut du portefeuille sélectionné.}}</p>
         <h4>{{Périodes d’application et sources officielles}}</h4>
         <ul>
-            <li>{{Depuis le 1er janvier 2019 : régime de l’article 150 VH bis du CGI, issu de la loi de finances du 28 décembre 2018. Il repose sur la valeur du portefeuille global juste avant chaque cession. Les opérations crypto antérieures à 2019 ne sont pas reconstituées par cet outil.}}
+            <li>{{Depuis le 1er janvier 2019 : régime de l’article 150 VH bis du CGI, issu de la loi de finances du 28 décembre 2018. Il repose sur la valeur du portefeuille global juste avant chaque cession. Avant 2019, le suivi Kraken est indicatif : le plugin ne calcule pas l’impôt selon le régime alors en vigueur.}}
                 <a href="https://bofip.impots.gouv.fr/bofip/11968-PGP.html/identifiant%3DBOI-RPPM-PVBMC-30-20-20190902">{{BOFiP — méthode de calcul}}</a></li>
             <li>{{Depuis le 1er janvier 2023 : distinction entre gestion privée et activité professionnelle ; option pour le barème progressif pour les particuliers. Aucun taux d’imposition n’est appliqué ici.}}
                 <a href="https://www.impots.gouv.fr/particulier/questions/comment-declarer-les-plus-ou-moins-values-sur-cessions-dactifs-numeriques">{{impots.gouv.fr — comment déclarer}}</a></li>
@@ -208,6 +209,7 @@ $escape = static function (string $text): string {
             <li>{{Sont couverts les achats Spot payés en euros (frais d’achat compris), les ventes Spot contre euros, y compris les opérations instantanées à deux écritures appariées, et les échanges crypto-crypto sans soulte ni frais. Les transferts de crypto, paiements, autres devises, marge, dérivés, Earn et récompenses ne sont pas traités.}}</li>
             <li>{{Le cours d’exécution valorise l’actif vendu ; pour les autres actifs et la valeur de fin de période, on utilise la dernière transaction publique Kraken en EUR, au plus une minute avant l’instant concerné. Sans paire directe ou sans cours exploitable, aucune valeur n’est inventée.}}</li>
             <li>{{Une opération non prise en charge ou une valorisation de cession manquante bloque le calcul fiscal de l’année et des suivantes. Les montants repérés dans le registre restent visibles mais peuvent être partiels. L’année en cours est provisoire.}}</li>
+            <li>{{Si l’historique avant 2019 ne contient que des acquisitions crypto prises en charge contre euros, leurs coûts entrent dans le capital de départ. Une vente ou un échange crypto-crypto avant 2019 nécessite de reconstituer le prix d’acquisition des actifs détenus au 1er janvier 2019 ; le plugin ne l’estime pas automatiquement.}}</li>
             <li>{{Si Kraken limite les requêtes ou que le registre est trop volumineux pour être lu en entier dans le délai imparti, aucun bilan partiel n’est affiché.}}</li>
         </ul>
         <?php if ($wallets === []) { ?>
@@ -235,18 +237,18 @@ $escape = static function (string $text): string {
             </div>
             <p data-tax-status role="status"></p>
             <div data-tax-results hidden>
-                <h4>{{Cessions et estimation fiscale (EUR)}}</h4>
+                <h4>{{Cessions et estimation fiscale depuis 2019 (EUR)}}</h4>
                 <div class="table-responsive"><table class="table table-condensed table-striped">
                     <thead><tr><th>{{Année}}</th><th>{{Cessions nettes repérées}}</th><th>{{Frais de cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte net}}</th><th>{{Indication déclarative à vérifier}}</th></tr></thead>
                     <tbody data-tax-years></tbody>
                 </table></div>
                 <h4>{{Suivi du portefeuille Kraken (EUR)}}</h4>
-                <p class="help-block">{{Dépôts et retraits EUR inscrits au registre, hors frais. Leur différence n’est pas le prix d’acquisition fiscal. La valeur concerne les cryptos au 31 décembre ou à la date du calcul.}}</p>
+                <p class="help-block">{{Mouvements depuis la première année disponible du registre, y compris avant 2019. Un montant nul signifie qu’aucun montant n’a été repéré pour cette colonne ; des opérations non reconnues peuvent manquer. Les dépôts et retraits EUR sont hors frais ; leur différence n’est pas le prix d’acquisition fiscal. La valeur concerne les cryptos au 31 décembre ou à la date du calcul.}}</p>
                 <div class="table-responsive"><table class="table table-condensed table-striped">
-                    <thead><tr><th>{{Année}}</th><th>{{Dépôts EUR}}</th><th>{{Retraits EUR}}</th><th>{{Dépôts − retraits}}</th><th>{{Achats repérés, frais EUR inclus}}</th><th>{{Capital fiscal restant}}</th><th>{{Valeur crypto estimée}}</th></tr></thead>
+                    <thead><tr><th>{{Année}}</th><th>{{Dépôts EUR}}</th><th>{{Retraits EUR}}</th><th>{{Dépôts − retraits}}</th><th>{{Achats repérés, frais EUR inclus}}</th><th>{{Ventes nettes repérées}}</th><th>{{Capital fiscal restant}}</th><th>{{Valeur crypto estimée}}</th></tr></thead>
                     <tbody data-tax-portfolio></tbody>
                 </table></div>
-                <h4>{{Détail des cessions EUR repérées}}</h4>
+                <h4>{{Détail des cessions EUR repérées depuis 2019}}</h4>
                 <table class="table" hidden data-tax-detail-template>
                     <thead><tr><th>{{Date (Paris)}}</th><th>{{Actif}}</th><th>{{Prix brut}}</th><th>{{Frais}}</th><th>{{Prix net}}</th><th>{{Valeur du portefeuille}}</th><th>{{Capital avant cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte}}</th></tr></thead>
                     <tbody></tbody>

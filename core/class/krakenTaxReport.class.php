@@ -9,7 +9,7 @@ use stdClass;
 
 final class TaxReport
 {
-    private const FIRST_YEAR = 2019;
+    private const FIRST_TAX_YEAR = 2019;
     private const OTHER_FIAT = ['AED', 'ARS', 'AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'GBP', 'HKD', 'INR',
         'JPY', 'KRW', 'MXN', 'NZD', 'PLN', 'SGD', 'TRY', 'USD', 'ZAR'];
 
@@ -39,17 +39,18 @@ final class TaxReport
         foreach ($groups as $group) {
             $date = (new DateTimeImmutable('@' . (int) $group[0]->time))->setTimezone($paris);
             $year = (int) $date->format('Y');
-            $firstYear = min($firstYear, max(self::FIRST_YEAR, $year));
-            $byYear[$year < self::FIRST_YEAR ? self::FIRST_YEAR - 1 : $year][] = [$date, $group];
+            $firstYear = min($firstYear, $year);
+            $byYear[$year][] = [$date, $group];
         }
 
         $balances = [];
         $basis = 0.0;
         $historyProblem = null;
-        $valuationProblem = null;
+        $basisProblem = null;
         $snapshots = [];
         $rows = [];
-        foreach (range(self::FIRST_YEAR - 1, $currentYear) as $year) {
+        foreach (range($firstYear, $currentYear) as $year) {
+            $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             $row = ['year' => $year, 'provisional' => $year === $currentYear, 'deposits' => 0.0, 'withdrawals' => 0.0,
                 'purchases' => 0.0, 'proceeds' => 0.0, 'fees' => 0.0, 'sales' => [], 'gain' => null, 'recovered' => null,
                 'basis' => null, 'value' => null, 'status' => 'noSales', 'reason' => null];
@@ -76,9 +77,7 @@ final class TaxReport
                     }
                 } elseif (($exchange = self::exchange($group)) !== null) {
                     [$out, $in] = $exchange;
-                    if ($year < self::FIRST_YEAR) {
-                        $historyProblem = $historyProblem ?? __('Opérations crypto antérieures au 01/01/2019', __FILE__);
-                    } elseif (self::isEuro($out)) {
+                    if (self::isEuro($out)) {
                         $cost = -$out->amount + $out->fee;
                         $row['purchases'] += $cost;
                         $basis += $cost;
@@ -87,13 +86,18 @@ final class TaxReport
                         $fee = $in->fee + $out->fee * $price;
                         $row['proceeds'] += $in->amount - $fee;
                         $row['fees'] += $fee;
+                        if (!$fiscalYear) {
+                            $basisProblem = $basisProblem ?? __('Capital au 01/01/2019 à reconstituer : vente antérieure', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
+                            $balances = $after;
+                            continue;
+                        }
                         $sale = ['date' => $date->format('d/m/Y H:i:s'), 'asset' => $out->asset, 'gross' => $in->amount,
                             'fee' => $fee, 'net' => $in->amount - $fee, 'portfolio' => null, 'basis' => null,
                             'recovered' => null, 'gain' => null];
-                        if ($exclusive && $historyProblem === null && $valuationProblem === null) {
+                        if ($exclusive && $historyProblem === null && $basisProblem === null) {
                             $value = self::portfolioValue($balances, $time, $quote, [$out->asset => $price]);
                             if ($value === null || $value < $in->amount - 1e-8 || $value <= 0 || $fee > $in->amount) {
-                                $valuationProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
+                                $basisProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
                             } else {
                                 $sale['portfolio'] = $value;
                                 $sale['basis'] = $basis;
@@ -106,17 +110,18 @@ final class TaxReport
                             }
                         }
                         $row['sales'][] = $sale;
+                    } elseif (!$fiscalYear) {
+                        $basisProblem = $basisProblem ?? __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                     }
                 } else {
                     $historyProblem = $historyProblem ?? __('Opération non prise en charge', __FILE__) . ' (' . $first->type . ', ' . $date->format('d/m/Y') . ')';
                 }
                 $balances = $after;
             }
-            if ($year < $firstYear) {
-                continue;
-            }
-            $row['reason'] = $historyProblem ?? $valuationProblem;
-            if ($row['reason'] !== null) {
+            $row['reason'] = $historyProblem ?? ($fiscalYear ? $basisProblem : null);
+            if (!$fiscalYear) {
+                $row['status'] = 'historical';
+            } elseif ($row['reason'] !== null) {
                 $row['status'] = 'incomplete';
             } elseif (!$exclusive) {
                 $row['status'] = 'unconfirmed';

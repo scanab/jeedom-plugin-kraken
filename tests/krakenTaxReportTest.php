@@ -81,4 +81,43 @@ $result = TaxReport::summarize($external, $date, true, $price)['years'];
 expect(['incomplete', null, 'exempt'], [$result[0]['status'], $result[0]['gain'], $result[1]['status']],
     'Un dépôt crypto bloque l’année concernée, sans effacer le calcul des années antérieures');
 
+$oldMovements = [
+    movement('2016-04-25T10:00:00Z', 'D', 'deposit', 'ZEUR', '400', '400'),
+    movement('2017-05-01T10:00:00Z', 'W', 'withdrawal', 'ZEUR', '-25', '375'),
+    movement('2018-04-26T10:00:00Z', 'A', 'trade', 'ZEUR', '-250', '120', '5'),
+    movement('2018-04-26T10:00:00Z', 'A', 'trade', 'XXBT', '1', '1'),
+];
+$openingReportDate = new DateTimeImmutable('2019-06-01T12:00:00Z');
+$sale2019 = [
+    movement('2018-12-31T23:00:00Z', 'S', 'trade', 'XXBT', '-1', '0'),
+    movement('2018-12-31T23:00:00Z', 'S', 'trade', 'ZEUR', '500', '620'),
+];
+$result = TaxReport::summarize(array_reverse(array_merge($oldMovements, $sale2019)), $openingReportDate, true, $price)['years'];
+expect([2019, 2018, 2017, 2016], array_column($result, 'year'), 'Les écritures anciennes gardent leur année réelle');
+[$fiscal, $historic, $withdrawal, $deposit] = $result;
+expect([400.0, 25.0, 255.0, 'historical', null, null],
+    [$deposit['deposits'], $withdrawal['withdrawals'], $historic['purchases'], $historic['status'], $historic['basis'], $historic['gain']],
+    'L’historique avant 2019 présente les mouvements, sans résultat fiscal');
+expect(['01/01/2019 00:00:00', 'profit', 255.0, 245.0],
+    [$fiscal['sales'][0]['date'], $fiscal['status'], $fiscal['recovered'], $fiscal['gain']],
+    'Le coût des actifs acquis avant 2019 et conservés alimente une cession sous le nouveau régime');
+
+$sale2018 = array_map(static function (stdClass $entry): stdClass {
+    $entry = clone $entry;
+    $entry->time--;
+    return $entry;
+}, $sale2019);
+[$fiscal, $historic] = TaxReport::summarize(array_reverse(array_merge($oldMovements, $sale2018)), $openingReportDate, true, $price)['years'];
+expect([500.0, [], null, 'incomplete', null], [$historic['proceeds'], $historic['sales'], $historic['gain'], $fiscal['status'], $fiscal['basis']],
+    'Une vente avant 2019 reste visible dans les mouvements, sans inventer le capital de départ ni appliquer le 2086');
+
+$oldExchange = [
+    movement('2018-08-03T10:00:00Z', 'E', 'trade', 'XXBT', '-1', '0'),
+    movement('2018-08-03T10:00:00Z', 'E', 'trade', 'XETH', '2', '2'),
+];
+[$fiscal, $historic] = TaxReport::summarize(array_reverse(array_merge($oldMovements, $oldExchange)), $openingReportDate, true, $price)['years'];
+expect(['incomplete', null, true, 900.0], [$fiscal['status'], $fiscal['basis'],
+    strpos($fiscal['reason'] ?? '', 'échange crypto-crypto antérieur') !== false, $historic['value']],
+    'Un échange ancien bloque le capital fiscal mais pas la valorisation indicative des soldes réconciliés');
+
 echo "Bilan fiscal : OK\n";

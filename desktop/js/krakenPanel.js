@@ -119,11 +119,14 @@
           details.replaceChildren()
           for (const year of report.years) {
             const label = year.year + (year.provisional ? ` (${tax.dataset.provisional})` : '')
+            const historical = year.status === 'historical'
+            const portfolioLabel = historical && year.reason ? `${label} — ${year.reason}` : label
+            appendRow(portfolio, [portfolioLabel, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
+              money(year.purchases), money(year.proceeds), historical ? tax.dataset.beforeTaxRegime : money(year.basis), money(year.value)])
+            if (historical) continue
             const outcome = tax.dataset[year.status] || tax.dataset.error
             appendRow(years, [label, money(year.proceeds), money(year.fees), money(year.recovered), money(year.gain),
               year.reason ? `${outcome} — ${year.reason}` : outcome])
-            appendRow(portfolio, [label, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
-              money(year.purchases), money(year.basis), money(year.value)])
             if (year.sales.length === 0) continue
             const detail = document.createElement('details')
             const summary = document.createElement('summary')
