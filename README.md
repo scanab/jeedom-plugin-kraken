@@ -1,6 +1,6 @@
 # Kraken pour Jeedom
 
-Consultez les soldes de votre portefeuille Kraken, estimez sa valeur dans une devise ou une crypto et suivez la répartition de vos actifs dans Jeedom. Le plugin fonctionne en lecture seule : il ne passe aucun ordre et ne déplace aucun fonds.
+Consultez les soldes de votre portefeuille Kraken, estimez sa valeur et suivez la répartition de vos actifs ou les cours publics dans Jeedom. Le plugin fonctionne en lecture seule : il ne passe aucun ordre et ne déplace aucun fonds.
 
 ## Documentation
 

@@ -87,6 +87,7 @@ namespace {
     class cmd {
         public $id;
         private $order = 0;
+        private $eqLogicId;
         private $logicalId;
         private $name;
         private $unit;
@@ -103,6 +104,8 @@ namespace {
         public function getName() { return $this->name; }
         public function setLogicalId($id) { $this->logicalId = $id; }
         public function getLogicalId() { return $this->logicalId; }
+        public function setEqLogic_id($id) { $this->eqLogicId = $id; }
+        public function getEqLogic() { return eqLogic::byId($this->eqLogicId); }
         public function setUnite($unit) { $this->unit = $unit; }
         public function getUnite() { return $this->unit; }
         public function setIsHistorized($value) { $this->isHistorized = $value; }
@@ -115,8 +118,15 @@ namespace {
         public function setSubType($subType) { $this->subType = $subType; }
         public function getSubType() { return $this->subType; }
         public function event($value) { $this->value = $value; }
+        public function save() {
+            $this->preSave();
+            $equipment = $this->getEqLogic();
+            if ($equipment !== null) {
+                $equipment->commands[$this->logicalId] = $this;
+            }
+        }
         public function __call($method, $args) {
-            if ($method !== 'save' && strpos($method, 'set') !== 0) {
+            if (strpos($method, 'set') !== 0) {
                 throw new \LogicException('Méthode Jeedom inattendue : ' . $method);
             }
         }
@@ -726,6 +736,63 @@ namespace Jeedom\Kraken {
         $fixture->commands = [];
         return $fixture;
     };
+
+    expect(['BTC', 'DOT', 'ETH', 'EUR', 'JPY', 'SOL', 'USD', 'USDC', 'USDT'],
+        \kraken::getMarketCurrencies(''), 'Les devises de référence proviennent des paires publiques');
+    expect(['BTC', 'DOT', 'ETH', 'JPY', 'SOL', 'USD', 'USDC', 'USDT'],
+        \kraken::getMarketCurrencies('EUR'), 'La devise cible est exclue des actifs proposés, y compris avec des conversions intermédiaires');
+    $tracker = $makeEquipment(8, ['equipmentType' => 'prices', 'priceCurrency' => 'EUR']);
+    $tracker->enabled = true;
+    \eqLogic::$equipments = [8 => $tracker];
+    $tracker->preSave();
+    $tracker->postSave();
+    \kraken::cron();
+    expect(['refresh', 'last_refresh'], array_keys($tracker->commands), 'Aucun cours ajouté automatiquement');
+    expect(null, $tracker->getCmd('info', 'last_refresh')->value, 'Aucun relevé daté sans commande de cours');
+
+    $newPrice = static function (string $asset) use ($tracker): \krakenCmd {
+        $command = new \krakenCmd();
+        $command->setEqLogic_id($tracker->getId());
+        $command->setLogicalId('price:' . $asset);
+        $command->setName('Cours ' . $asset);
+        $command->setType('info');
+        $command->setSubType('numeric');
+        return $command;
+    };
+    $btcPrice = $newPrice('BTC');
+    $btcPrice->save();
+    $ethPrice = $newPrice('ETH');
+    $ethPrice->save();
+    \kraken::cron();
+    expect([24000.0, 1280.0], [$btcPrice->value, $ethPrice->value], 'Le cron actualise chaque cours sélectionné sans portefeuille');
+    expect('EUR', $btcPrice->getUnite(), 'La commande est exprimée dans la devise de référence');
+    expect(['refresh', 'last_refresh', 'price:BTC', 'price:ETH'], array_keys($tracker->commands), 'Seuls les cours sélectionnés existent');
+    expect(false, $btcPrice->dontRemoveCmd(), 'Une commande de cours peut être retirée');
+    expect(true, $tracker->getCmd('action', 'refresh')->dontRemoveCmd(), 'La commande système reste protégée');
+    $btcPrice->event(20000.0);
+    $manualRefresh = new \ReflectionMethod(\kraken::class, 'refresh');
+    $manualRefresh->invoke($tracker);
+    expect(24000.0, $btcPrice->value, 'La commande Actualiser utilise aussi le cours public');
+
+    $missingPrice = $newPrice('UNKNOWN');
+    try {
+        $missingPrice->save();
+        throw new \LogicException('Un cours inconnu ne doit pas être ajouté.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'UNKNOWN') !== false, 'Un cours inconnu est signalé');
+    }
+    $missingPrice->id = 42;
+    $missingPrice->event(3.5);
+    $missingPrice->save();
+    $tracker->getCmd('info', 'last_refresh')->event('2026-07-14 12:05:00');
+    $btcPrice->event(20000.0);
+    \log::$messages = [];
+    \kraken::cron();
+    expect([24000.0, 3.5, '2026-07-14 12:05:00'], [
+        $btcPrice->value, $missingPrice->value, $tracker->getCmd('info', 'last_refresh')->value,
+    ], 'Un cours absent conserve sa valeur pendant que les autres cours sont actualisés');
+    expect(true, strpos(\log::$messages[0][2] ?? '', 'UNKNOWN') !== false, 'Le cron signale le cours absent');
+
     foreach (['valuation', 'allocation'] as $type) {
         $sortable = $makeEquipment(7, ['equipmentType' => $type]);
         $sortable->enabled = false;

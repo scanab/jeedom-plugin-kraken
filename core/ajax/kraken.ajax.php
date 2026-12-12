@@ -12,6 +12,9 @@ try {
     if (init('action') === 'getQuoteCurrencies') {
         ajax::success(kraken::getQuoteCurrencies(init('walletId')));
     }
+    if (init('action') === 'getMarketCurrencies') {
+        ajax::success(kraken::getMarketCurrencies(init('currency')));
+    }
     throw new RuntimeException(__('Action Kraken inconnue.', __FILE__));
 } catch (Exception $e) {
     ajax::error(displayException($e), $e->getCode());

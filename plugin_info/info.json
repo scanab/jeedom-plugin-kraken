@@ -4,7 +4,7 @@
   "pluginVersion": "0.1.0",
   "author": "scanab",
   "description": {
-    "fr_FR": "Consultez les soldes de votre portefeuille Kraken Spot dans Jeedom, en lecture seule."
+    "fr_FR": "Consultez les soldes de votre portefeuille Kraken Spot et suivez les cours publics dans Jeedom, en lecture seule."
   },
   "license": "GPL-3.0-or-later",
   "require": "4.4.20",

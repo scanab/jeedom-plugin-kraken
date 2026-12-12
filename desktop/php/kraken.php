@@ -29,6 +29,8 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                     $badge = ['valuation', 'chart-line', __('Valorisation en devise', __FILE__)];
                 } elseif ($equipment->isAllocation()) {
                     $badge = ['allocation', 'percent', __('Répartition en %', __FILE__)];
+                } elseif ($equipment->isPriceTracker()) {
+                    $badge = ['prices', 'chart-bar', __('Suivi des cours', __FILE__)];
                 } else {
                     $badge = null;
                 }
@@ -80,6 +82,7 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                                     <option value="wallet">{{Portefeuille Kraken}}</option>
                                     <option value="valuation">{{Valorisation en devise}}</option>
                                     <option value="allocation">{{Répartition en %}}</option>
+                                    <option value="prices">{{Suivi des cours}}</option>
                                 </select>
                             </div>
                         </div>
@@ -200,13 +203,70 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                             </div>
                         </div>
                     </fieldset>
+                    <fieldset class="col-lg-6" id="krakenPrices" hidden>
+                        <legend>{{Suivi des cours}}</legend>
+                        <div class="form-group">
+                            <label class="col-sm-4 control-label" for="krakenPriceCurrency">{{Devise de référence}}</label>
+                            <div class="col-sm-7">
+                                <select id="krakenPriceCurrency" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="priceCurrency">
+                                    <option value="">{{Sélectionner une devise}}</option>
+                                </select>
+                                <p class="help-block">{{Les cours des actifs choisis sont exprimés dans cette unité. Aucun portefeuille ni clé API n’est nécessaire.}}</p>
+                                <p id="krakenPriceCurrencyStatus" class="help-block" aria-live="polite"></p>
+                            </div>
+                        </div>
+                    </fieldset>
                 </form>
             </div>
             <div class="tab-pane" id="commandtab" role="tabpanel">
-                <p>{{Les commandes par actif apparaissent après la sauvegarde d’un équipement actif et configuré. Si de nouveaux actifs apparaissent ensuite, rechargez la page pour les voir.}}</p>
-                <div class="table-responsive">
-                    <table id="table_cmd" class="table table-bordered table-condensed"></table>
+                <p id="krakenAutomaticCommandHelp">{{Les commandes par actif apparaissent après la sauvegarde d’un équipement actif et configuré. Si de nouveaux actifs apparaissent ensuite, rechargez la page pour les voir.}}</p>
+                <div id="krakenPriceCommandControls" hidden>
+                    <p>{{Ajoutez un cours par actif à suivre, puis sauvegardez l’équipement.}}</p>
+                    <button type="button" id="krakenAddPriceCommand" class="btn btn-default btn-sm">
+                        <i class="fas fa-plus-circle" aria-hidden="true"></i> {{Ajouter une commande}}
+                    </button>
+                    <p id="krakenPriceCommandStatus" class="help-block" aria-live="polite"></p>
                 </div>
+                <div class="table-responsive">
+                    <table id="table_cmd" class="table table-bordered table-condensed">
+                        <thead>
+                            <tr>
+                                <th>{{Id}}</th><th>{{Nom}}</th><th>{{Type}}</th><th>{{Logical ID}}</th>
+                                <th>{{Options}}</th><th>{{Paramètres}}</th><th>{{Etat}}</th><th>{{Action}}</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <template id="krakenPriceCommandRow">
+                    <tr class="cmd kraken-price-command">
+                        <td><span class="cmdAttr" data-l1key="id"></span></td>
+                        <td>
+                            <a class="cmdAction btn btn-default btn-sm" data-l1key="chooseIcon"><i class="fas fa-flag"></i> {{Icône}}</a>
+                            <span class="cmdAttr" data-l1key="display" data-l2key="icon"></span>
+                            <input class="cmdAttr form-control input-sm" data-l1key="name" aria-label="{{Nom de la commande}}">
+                        </td>
+                        <td>
+                            {{Info / Numérique}}
+                            <input class="cmdAttr" data-l1key="type" type="hidden">
+                            <input class="cmdAttr" data-l1key="subType" type="hidden">
+                        </td>
+                        <td><span class="cmdAttr" data-l1key="logicalId"></span></td>
+                        <td></td>
+                        <td>
+                            <label class="checkbox-inline"><input type="checkbox" class="cmdAttr" data-l1key="isVisible"> {{Afficher}}</label>
+                            <label class="checkbox-inline"><input type="checkbox" class="cmdAttr" data-l1key="isHistorized"> {{Historiser}}</label>
+                        </td>
+                        <td><span class="cmdAttr" data-l1key="htmlstate"></span></td>
+                        <td>
+                            <span class="kraken-price-saved-actions hidden">
+                                <a class="btn btn-default btn-xs cmdAction" data-action="configure"><i class="fas fa-cogs"></i></a>
+                                <a class="btn btn-default btn-xs cmdAction" data-action="test"><i class="fas fa-rss"></i> {{Tester}}</a>
+                            </span>
+                            <i class="fas fa-minus-circle pull-right cmdAction cursor" data-action="remove"></i>
+                        </td>
+                    </tr>
+                </template>
             </div>
         </div>
     </div>

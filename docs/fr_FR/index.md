@@ -2,15 +2,16 @@
 
 ## Introduction
 
-Le plugin Kraken permet de suivre votre portefeuille dans Jeedom, en lecture seule. Il ne passe aucun ordre et ne déplace aucun fonds. Les comptes Futures et les portefeuilles Kraken Wallet en auto-garde ne sont pas pris en charge.
+Le plugin Kraken permet de suivre votre portefeuille et les cours publics dans Jeedom, en lecture seule. Il ne passe aucun ordre et ne déplace aucun fonds. Les comptes Futures et les portefeuilles Kraken Wallet en auto-garde ne sont pas pris en charge.
 
-Les trois types d’équipement se configurent dans cet ordre :
+Choisissez le type d’équipement selon les données à suivre :
 
 | Équipement | Source | Informations affichées |
 | --- | --- | --- |
 | **Portefeuille Kraken** | Clé API Kraken Pro | Solde de chaque actif dans son unité d’origine. |
 | **Valorisation en devise** | Un portefeuille Kraken actif | Valeur de chaque actif et total, dans une même devise ou crypto. |
 | **Répartition en %** | Une valorisation active | Part de chaque actif dans le portefeuille. |
+| **Suivi des cours** | Marchés publics Kraken, sans clé API | Dernier cours des actifs choisis, dans une même devise de référence. |
 
 Vous pouvez vous arrêter au portefeuille si vous voulez seulement consulter vos soldes. Par exemple, pour suivre votre portefeuille en euros, créez un portefeuille, puis une valorisation en **EUR**. Ajoutez une répartition si vous voulez voir le poids de chaque actif.
 
@@ -56,6 +57,14 @@ Si un cours manque, la commande **Actifs sans cours** indique l’actif concern�
 
 La répartition relit les soldes à son propre rythme et reprend l’unité de la valorisation source. Si un cours manque, les dernières parts sont conservées. Si le portefeuille est vide, les parts existantes sont remises à zéro.
 
+### Suivi des cours
+
+1. Ajoutez un équipement **Suivi des cours** et choisissez une **Devise de référence**, par exemple **EUR**. Aucun compte Kraken ni portefeuille source n’est nécessaire.
+2. Dans l’onglet **Commandes**, cliquez sur **Ajouter une commande**, sélectionnez un actif dans la liste et validez. Répétez l’opération pour chaque actif souhaité, puis sauvegardez. Sans sélection, seules **Actualiser** et **Dernière actualisation réussie** sont créées.
+3. Activez l’équipement pour recevoir les cotations. Par exemple, **Cours BTC** indique combien vaut **1 BTC** dans la devise de référence. Les cours sont historisés par défaut et vous pouvez retirer les commandes que vous ne souhaitez plus suivre.
+
+La liste est construite à partir des marchés Kraken. Le plugin utilise le dernier cours connu, en privilégiant une paire directe. Si une conversion intermédiaire est nécessaire, le cours est une estimation. Si un cours devient indisponible, sa dernière valeur est conservée et l’erreur est signalée. Pour ne pas mélanger les unités dans un même historique, créez un équipement distinct par devise de référence.
+
 ### Auto-actualisation et ordre des commandes
 
 Chaque équipement a son propre champ **Auto-actualisation**. Laissez-le vide pour actualiser toutes les minutes, ou indiquez une expression cron (par exemple `*/5 * * * *` pour toutes les cinq minutes). Le bouton **?** ouvre l’assistant de Jeedom. La tâche minute `cron` du plugin doit être active ; elle remplace l’ancienne tâche `cron5`. La sauvegarde et la commande **Actualiser** permettent aussi de lancer un relevé sans attendre le cron.
@@ -72,6 +81,7 @@ Pour les valorisations et les répartitions, l’option **Trier par valeur décr
 | **Valeur …**, **Total** | Affichent la valorisation par actif et le dernier total complet, dans l’unité de la valorisation. |
 | **Actifs sans cours** | Indique les actifs sans conversion disponible, ou **Aucun**. |
 | **Part …** | Affiche la part de chaque actif, en pourcentage. |
+| **Cours …** | Affiche le cours d’une unité de l’actif choisi, dans la devise de référence. |
 
 Les nouvelles commandes numériques sont **historisées** par défaut. Vous pouvez décocher **Historiser** pour arrêter l’enregistrement de nouvelles valeurs. Les actualisations et mises à jour du plugin ne modifient pas ce réglage sur les commandes existantes. Un actif absent d’un relevé réussi des soldes passe à zéro sans que sa commande soit supprimée.
 

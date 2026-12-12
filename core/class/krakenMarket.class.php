@@ -59,6 +59,25 @@ final class Market
         return [$values, $unpriced];
     }
 
+    public static function marketCurrencies(): array
+    {
+        $symbols = [];
+        foreach (array_keys(Api::getPrices()) as $pair) {
+            [$base, $quote] = explode('/', $pair);
+            $symbols[$base] = $symbols[$quote] = true;
+        }
+        return array_map('strval', array_keys($symbols));
+    }
+
+    public static function marketPrices(string $currency): array
+    {
+        $rates = self::ratesIn($currency, Api::getPrices());
+        unset($rates[$currency]);
+        return array_filter($rates, static function (float $rate): bool {
+            return is_finite($rate) && $rate > 0;
+        });
+    }
+
     private static function ratesIn(string $currency, array $prices): array
     {
         $markets = [];
