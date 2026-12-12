@@ -778,9 +778,23 @@ class kraken extends eqLogic
         $pairs = null;
         $quotesChecked = 0;
         $quotesMissing = 0;
-        $report = TaxReport::summarize($ledger, $asOf, $exclusive, static function (string $asset, float $time) use (&$pairs, &$quotesChecked, &$quotesMissing, $deadline, $publishProgress): ?float {
+        $report = TaxReport::summarize($ledger, $asOf, $exclusive, static function (string $asset, float $time, bool $indicative = false) use (&$pairs, &$quotesChecked, &$quotesMissing, $deadline, $publishProgress): ?float {
             $pairs = $pairs ?? Api::getEuroPairs();
+            if ($indicative) {
+                $asset = Market::underlyingAsset($asset);
+            }
             $rate = isset($pairs[$asset]) && microtime(true) < $deadline ? Api::getEuroRateAt($pairs[$asset], $time) : null;
+            if ($rate === null && $indicative && isset($pairs[$asset])) {
+                foreach ([900, 86400] as $lookback) {
+                    if (microtime(true) >= $deadline) {
+                        break;
+                    }
+                    $rate = Api::getEuroRateAt($pairs[$asset], $time, $lookback);
+                    if ($rate !== null) {
+                        break;
+                    }
+                }
+            }
             if ($rate === null) {
                 $quotesMissing++;
             }

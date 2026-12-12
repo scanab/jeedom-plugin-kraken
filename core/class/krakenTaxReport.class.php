@@ -54,7 +54,8 @@ final class TaxReport
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             $row = ['year' => $year, 'provisional' => $year === $currentYear, 'deposits' => 0.0, 'withdrawals' => 0.0,
                 'purchases' => 0.0, 'proceeds' => 0.0, 'fees' => 0.0, 'sales' => [], 'gain' => null, 'recovered' => null,
-                'basis' => null, 'value' => null, 'valueReason' => null, 'status' => 'noSales', 'reason' => null];
+                'basis' => null, 'value' => null, 'valueReason' => null, 'partialValue' => null, 'missingRates' => [],
+                'status' => 'noSales', 'reason' => null];
             $recovered = $gain = 0.0;
             foreach ($byYear[$year] ?? [] as [$date, $group]) {
                 $time = (float) $group[0]->time;
@@ -148,9 +149,18 @@ final class TaxReport
         foreach (array_reverse($snapshots, true) as $year => $snapshot) {
             $time = $year === $currentYear ? $cutoff
                 : (float) (new DateTimeImmutable(($year + 1) . '-01-01', $paris))->getTimestamp() - 0.000001;
-            $rows[$year]['value'] = self::portfolioValue($snapshot, $time, $quote);
-            if ($rows[$year]['value'] === null) {
+            $missing = [];
+            $value = self::portfolioValue($snapshot, $time, static function (string $asset, float $time) use ($quote): ?float {
+                return $quote($asset, $time, true);
+            }, [], $missing);
+            $rows[$year]['missingRates'] = $missing;
+            if ($missing !== []) {
+                $rows[$year]['partialValue'] = $value;
                 $rows[$year]['valueReason'] = __('Cours EUR indisponible pour au moins un actif', __FILE__);
+            } elseif ($value === null) {
+                $rows[$year]['valueReason'] = __('Valorisation EUR incohérente', __FILE__);
+            } else {
+                $rows[$year]['value'] = $value;
             }
         }
         return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true))];
@@ -204,9 +214,10 @@ final class TaxReport
         return [$out, $in];
     }
 
-    private static function portfolioValue(array $balances, float $time, callable $quote, array $executionRates = []): ?float
+    private static function portfolioValue(array $balances, float $time, callable $quote, array $executionRates = [], ?array &$missing = null): ?float
     {
         $value = 0.0;
+        $priced = false;
         foreach ($balances as $asset => $balance) {
             if ($balance <= 0 || in_array($asset, ['EUR', 'ZEUR'], true)
                 || in_array(ltrim((string) $asset, 'Z'), self::OTHER_FIAT, true)) {
@@ -214,10 +225,15 @@ final class TaxReport
             }
             $rate = $executionRates[$asset] ?? $quote((string) $asset, $time);
             if ($rate === null || !is_finite($rate) || $rate <= 0) {
-                return null;
+                if ($missing === null) {
+                    return null;
+                }
+                $missing[] = (string) $asset;
+                continue;
             }
+            $priced = true;
             $value += $balance * $rate;
         }
-        return is_finite($value) ? $value : null;
+        return is_finite($value) && ($priced || !$missing) ? $value : null;
     }
 }

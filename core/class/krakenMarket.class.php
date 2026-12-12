@@ -4,11 +4,16 @@ namespace Jeedom\Kraken;
 
 final class Market
 {
+    public static function underlyingAsset(string $asset): string
+    {
+        return preg_replace('/\.(?:B|F|M|S)\z/', '', $asset);
+    }
+
     private static function holdings(array $balances): array
     {
         $holdings = [];
         foreach ($balances as $asset => $amount) {
-            $underlying = preg_replace('/\.(?:B|F|M|S)\z/', '', (string) $asset);
+            $underlying = self::underlyingAsset((string) $asset);
             if ((float) $amount != 0.0) {
                 $holdings[$underlying] = ($holdings[$underlying] ?? 0.0) + (float) $amount;
             }

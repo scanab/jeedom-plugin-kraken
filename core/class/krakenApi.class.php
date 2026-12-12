@@ -133,13 +133,14 @@ final class Api
         return $pairs;
     }
 
-    public static function getEuroRateAt(string $pair, float $time): ?float
+    public static function getEuroRateAt(string $pair, float $time, int $lookback = 60): ?float
     {
-        $cacheKey = $pair . ':' . sprintf('%.6f', $time);
+        $cacheKey = $pair . ':' . sprintf('%.6f', $time) . ':' . $lookback;
         if (array_key_exists($cacheKey, self::$historicalTradeRates)) {
             return self::$historicalTradeRates[$cacheKey];
         }
-        $since = (int) floor($time - 60) . '000000000';
+        $earliest = $time - $lookback;
+        $since = (int) max(0, floor($earliest)) . '000000000';
         $wait = 1.1 - (microtime(true) - self::$lastHistoricalTradeRequestAt);
         if ($wait > 0) {
             usleep((int) ceil($wait * 1000000));
@@ -176,7 +177,7 @@ final class Api
             if ($lastTime > $time) {
                 return self::$historicalTradeRates[$cacheKey] = $rate;
             }
-            if ($lastTime >= $time - 60) {
+            if ($lastTime >= $earliest) {
                 $rate = (float) $trade[0];
             }
         }

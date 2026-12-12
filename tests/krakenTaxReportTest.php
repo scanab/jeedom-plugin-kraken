@@ -134,8 +134,16 @@ expect(['incomplete', null, 650.0, 500.0], [$fiscal['status'], $fiscal['basis'],
     'Un trade ancien non reconnu fiscalement ne masque pas les valeurs crypto si les soldes sont réconciliés');
 
 $missingValue = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, static function (): ?float { return null; })['years'][0];
-expect([null, 'Cours EUR indisponible pour au moins un actif'], [$missingValue['value'], $missingValue['valueReason']],
+expect([null, null, ['XXBT']], [$missingValue['value'], $missingValue['partialValue'], $missingValue['missingRates']],
     'Un cours manquant ne produit pas une valorisation partielle ou nulle');
+$mixedRates = TaxReport::summarize(array_merge([
+    movement('2018-05-01T10:00:00Z', 'U', 'deposit', 'XYZ', '1', '1'),
+    movement('2018-04-30T10:00:00Z', 'V', 'deposit', 'ABC', '2', '2'),
+], $unsupportedTrade), $openingReportDate, true, static function (string $asset, float $time, bool $indicative): ?float {
+    return $indicative && $asset === 'XXBT' ? 650.0 : null;
+})['years'][0];
+expect([null, 650.0, ['ABC', 'XYZ'], null], [$mixedRates['value'], $mixedRates['partialValue'], $mixedRates['missingRates'], $mixedRates['basis']],
+    'Le sous-total est distinct du total et liste tous les actifs sans cours, sans débloquer le capital fiscal');
 $unsupportedTrade[0]->balance = '2';
 $unreconciled = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, $quote)['years'][0];
 expect([null, true], [$unreconciled['value'], strpos($unreconciled['valueReason'] ?? '', 'Soldes du registre non réconciliés') === 0],
