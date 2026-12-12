@@ -183,6 +183,7 @@ $escape = static function (string $text): string {
              data-unavailable="{{Indisponible}}"
              data-partial-value="{{Sous-total estimé}}"
              data-missing-rates="{{Actifs sans cours EUR}}"
+             data-chart-source="{{graphique historique Kraken, cours journalier}}"
              data-no-sales="{{Aucune cession repérée}}"
              data-incomplete="{{Données incomplètes}}"
              data-unconfirmed="{{Périmètre du foyer non confirmé}}"
@@ -247,7 +248,7 @@ $escape = static function (string $text): string {
                     <tbody data-tax-years></tbody>
                 </table></div>
                 <h4>{{Suivi du portefeuille Kraken (EUR)}}</h4>
-                <p class="help-block">{{Mouvements depuis la première année disponible du registre, y compris avant 2019. Un montant nul signifie qu’aucun montant n’a été repéré pour cette colonne ; des opérations non reconnues peuvent manquer. Les dépôts et retraits EUR sont hors frais ; leur différence n’est pas le prix d’acquisition fiscal. La valeur indicative des cryptos Kraken au 31 décembre ou à la date du calcul repose sur les soldes réconciliés et les cours Kraken en EUR, jusqu’à 24 heures avant la date retenue. Si des cours manquent, le sous-total ne couvre que les actifs valorisés.}}</p>
+                <p class="help-block">{{Mouvements depuis la première année disponible du registre, y compris avant 2019. Un montant nul signifie qu’aucun montant n’a été repéré pour cette colonne ; des opérations non reconnues peuvent manquer. Les dépôts et retraits EUR sont hors frais ; leur différence n’est pas le prix d’acquisition fiscal. La valeur indicative des cryptos Kraken au 31 décembre ou à la date du calcul repose sur les soldes réconciliés. Si les transactions publiques ne donnent pas de cours, le plugin peut utiliser le dernier point antérieur du graphique journalier EUR du site Kraken, datant de moins de 48 heures, via un endpoint interne non documenté. La source est indiquée dans le tableau. Si des cours manquent, le sous-total ne couvre que les actifs valorisés.}}</p>
                 <div class="table-responsive"><table class="table table-condensed table-striped">
                     <thead><tr><th>{{Année}}</th><th>{{Dépôts EUR}}</th><th>{{Retraits EUR}}</th><th>{{Dépôts − retraits}}</th><th>{{Achats repérés, frais EUR inclus}}</th><th>{{Ventes nettes repérées}}</th><th>{{Capital fiscal restant}}</th><th>{{Valeur crypto estimée}}</th></tr></thead>
                     <tbody data-tax-portfolio></tbody>

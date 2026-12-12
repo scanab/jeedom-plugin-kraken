@@ -419,6 +419,25 @@ namespace Jeedom\Kraken {
     expect(null, Api::getEuroRateAt('XXBTZEUR', 1741005705.0), 'Un cours historique de plus d’une minute est écarté');
     expect(30.0, Api::getEuroRateAt('XXBTZEUR', 1741005705.0, 900), 'La recherche élargie réutilise le dernier cours antérieur sans reprendre le cache fiscal');
 
+    $GLOBALS['status'] = 200;
+    $GLOBALS['reply'] = json_encode(['result' => ['data' => ['EOS' => [
+        'price' => ['2.298052', '2.20434'],
+        'timestamp' => [1546214400000, 1546300800000],
+    ]]]], JSON_THROW_ON_ERROR);
+    expect(2.298052, Api::getChartEuroRateAt('EOS', 1546297199.0),
+        'Le point journalier antérieur à la clôture française est utilisé, pas celui du lendemain UTC');
+    expect('https://iapi.kraken.com/api/internal/markets/all/market-charts?timeframe=all&quote_symbol=EUR&symbol=EOS',
+        $GLOBALS['requestUrl'], 'Le graphique Kraken est demandé en EUR pour tout l’historique EOS');
+    $chartHeaders = $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER];
+    expect(true, in_array('Origin: https://www.kraken.com', $chartHeaders, true)
+        && in_array('Referer: https://www.kraken.com/', $chartHeaders, true)
+        && strpos($chartHeaders[3], 'User-Agent: Mozilla/') === 0,
+        'La requête publique au graphique envoie les en-têtes de navigateur nécessaires sans cookie ni clé');
+    $chartRequest = $GLOBALS['requestUrl'];
+    expect(2.298052, Api::getChartEuroRateAt('EOS', 1546297199.0), 'Les données du graphique sont mises en cache par actif');
+    expect($chartRequest, $GLOBALS['requestUrl'], 'Une série déjà mise en cache ne déclenche pas un nouvel appel');
+    expect(null, Api::getChartEuroRateAt('EOS', 1546560000.0), 'Un point journalier vieux de plus de 48 heures est refusé');
+
     $GLOBALS['reply'] = '{"error":[],"result":{"token":"fake-websocket-token","expires":900}}';
     $walletBalances = withMockWebSocketServer(static function () {
         return Api::getWalletBalances('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376595');
@@ -1094,15 +1113,23 @@ namespace Jeedom\Kraken {
                     \kraken::getAnnualTaxReportJob('5', $job['jobId'], true)['progress'] ?? null, 'Le calcul des valorisations est annoncé avec le total des pages');
                 return '{"error":[],"result":{"XETHZEUR":{"aclass_base":"currency","base":"XETH","quote":"ZEUR","wsname":"ETH/EUR"}}}';
             }
-            expect(true, strpos($url, 'https://api.kraken.com/0/public/Trades?') === 0, 'Seuls les appels nécessaires au bilan sont effectués');
-            if (count($jobRequests) === 6) {
+            if (strpos($url, 'https://api.kraken.com/0/public/Trades?') === 0) {
                 parse_str(parse_url($url, PHP_URL_QUERY), $query);
                 expect('XETHZEUR', $query['pair'], 'Un solde ETH2.S est valorisé sur le marché de l’ETH');
-                expect((string) (int) floor($valuationTime - 3600), substr($query['since'], 0, -9),
-                    'La recherche essaie une fenêtre d’une heure avant de passer à 24 heures');
-                return json_encode(['error' => [], 'result' => ['XETHZEUR' => [['125', '1', (int) substr($query['since'], 0, -9) + 60]]]], JSON_THROW_ON_ERROR);
+                return '{"error":[],"result":{"XETHZEUR":[]}}';
             }
-            return '{"error":[],"result":{"XETHZEUR":[]}}';
+            expect(true, strpos($url, 'https://iapi.kraken.com/api/internal/markets/all/market-charts?') === 0,
+                'Le graphique historique est le dernier recours après les transactions publiques');
+            parse_str(parse_url($url, PHP_URL_QUERY), $query);
+            expect(['timeframe' => 'all', 'quote_symbol' => 'EUR', 'symbol' => 'ETH'], $query,
+                'Le cours de l’actif staké utilise le graphique EUR du sous-jacent reconnu');
+            expect(true, in_array('Origin: https://www.kraken.com', $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER], true),
+                'Le graphique est appelé avec l’origine du site Kraken, sans clé API');
+            $chartTime = (int) floor($valuationTime / 86400) * 86400000;
+            return json_encode(['result' => ['data' => ['ETH' => [
+                'price' => ['125'],
+                'timestamp' => [$chartTime],
+            ]]]], JSON_THROW_ON_ERROR);
         };
         $queued = \kraken::startAnnualTaxReportJob('5', true);
         expect('pending', $queued['status'], 'Le lancement HTTP retourne avant de lire le registre');
@@ -1135,10 +1162,11 @@ namespace Jeedom\Kraken {
         expect('done', $finished['status'], 'Le panneau récupère le résultat du travail en arrière-plan : ' . ($finished['error'] ?? ''));
         expect(100.0, array_sum(array_column($finished['report']['years'], 'deposits')), 'Le résultat conservé contient le bilan calculé');
         expect(125.0, $finished['report']['years'][0]['value'], 'La fenêtre élargie permet une estimation indicative sans cours dans la dernière minute');
+        expect('chart', $finished['report']['years'][0]['valueSource'], 'Le rapport identifie la valeur provenant du graphique quotidien');
         expect($finished, \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true), 'Une lecture répétée du résultat ne déclenche aucun calcul');
         expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'Un bilan terminé n’est pas confondu avec un travail en cours au chargement');
         \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
-        expect(6, count($jobRequests), 'Les consultations de progression et un lancement répété ne font aucun appel Kraken supplémentaire');
+        expect(8, count($jobRequests), 'Les consultations de progression et un lancement répété ne font aucun appel Kraken supplémentaire');
         try {
             \kraken::getAnnualTaxReportJob('5', $queued['jobId'], false);
             throw new \LogicException('Le suivi ne doit pas exposer un résultat avec un autre périmètre.');

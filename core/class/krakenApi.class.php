@@ -16,6 +16,8 @@ final class Api
     public const RATE_LIMITED = 429;
     private static $lastHistoricalTradeRequestAt = 0.0;
     private static $historicalTradeRates = [];
+    private static $historicalChartPrices = [];
+    private static $euroChartSymbols = [];
 
     public static function decodeSecret(string $apiKey, string $apiSecret): string
     {
@@ -124,6 +126,10 @@ final class Api
                 $aliases = explode('/', (string) ($data->wsname ?? ''), 2);
                 if (count($aliases) === 2) {
                     $pairs[$aliases[0]] = $pair;
+                    $chartSymbol = $aliases[0] === 'XBT' ? 'BTC' : $aliases[0];
+                    self::$euroChartSymbols[$data->base] = $chartSymbol;
+                    self::$euroChartSymbols[$aliases[0]] = $chartSymbol;
+                    self::$euroChartSymbols[$chartSymbol] = $chartSymbol;
                     if ($aliases[0] === 'XBT') {
                         $pairs['BTC'] = $pair;
                     }
@@ -182,6 +188,81 @@ final class Api
             }
         }
         return self::$historicalTradeRates[$cacheKey] = (count($trades) < 1000 ? $rate : null);
+    }
+
+    public static function getChartEuroRateAt(string $asset, float $time): ?float
+    {
+        $symbol = self::$euroChartSymbols[$asset] ?? strtoupper($asset);
+        if (!isset(self::$historicalChartPrices[$symbol])) {
+            $wait = 1.1 - (microtime(true) - self::$lastHistoricalTradeRequestAt);
+            if ($wait > 0) {
+                usleep((int) ceil($wait * 1000000));
+            }
+            try {
+                $body = self::requestBody(
+                    'https://iapi.kraken.com/api/internal/markets/all/market-charts?' . http_build_query([
+                        'timeframe' => 'all',
+                        'quote_symbol' => 'EUR',
+                        'symbol' => $symbol,
+                    ]),
+                    [
+                        CURLOPT_CONNECTTIMEOUT => 3,
+                        CURLOPT_TIMEOUT => 8,
+                        CURLOPT_HTTPHEADER => [
+                            'Accept: application/json',
+                            'Origin: https://www.kraken.com',
+                            'Referer: https://www.kraken.com/',
+                            'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+                        ],
+                    ]
+                );
+            } finally {
+                self::$lastHistoricalTradeRequestAt = microtime(true);
+            }
+            try {
+                $response = json_decode($body, false, 64, JSON_THROW_ON_ERROR);
+            } catch (\JsonException $e) {
+                throw new RuntimeException(__('Réponse de graphique historique Kraken invalide.', __FILE__), 0, $e);
+            }
+            $series = $response->result->data->{$symbol} ?? null;
+            if (!is_object($series) || !is_array($series->timestamp ?? null) || !is_array($series->price ?? null)
+                || $series->timestamp === [] || count($series->timestamp) !== count($series->price)) {
+                throw new RuntimeException(__('Série de cours historiques Kraken invalide.', __FILE__));
+            }
+            $timestamps = [];
+            $prices = [];
+            $previousTimestamp = -1.0;
+            foreach ($series->timestamp as $index => $timestamp) {
+                $timeInMilliseconds = is_numeric($timestamp) ? (float) $timestamp : NAN;
+                $price = is_numeric($series->price[$index]) ? (float) $series->price[$index] : NAN;
+                if (!is_finite($timeInMilliseconds) || $timeInMilliseconds <= $previousTimestamp
+                    || !is_finite($price) || $price <= 0) {
+                    throw new RuntimeException(__('Un point du graphique historique Kraken est invalide.', __FILE__));
+                }
+                $timestamps[] = $timeInMilliseconds / 1000;
+                $prices[] = $price;
+                $previousTimestamp = $timeInMilliseconds;
+            }
+            self::$historicalChartPrices[$symbol] = ['timestamps' => $timestamps, 'prices' => $prices];
+        }
+
+        $series = self::$historicalChartPrices[$symbol];
+        $low = 0;
+        $high = count($series['timestamps']) - 1;
+        $index = -1;
+        while ($low <= $high) {
+            $middle = intdiv($low + $high, 2);
+            if ($series['timestamps'][$middle] <= $time) {
+                $index = $middle;
+                $low = $middle + 1;
+            } else {
+                $high = $middle - 1;
+            }
+        }
+        if ($index < 0 || $time - $series['timestamps'][$index] > 172800) {
+            return null;
+        }
+        return $series['prices'][$index];
     }
 
     /** @return array<string, float> Dernier cours par paire, avec les symboles publics Kraken. */

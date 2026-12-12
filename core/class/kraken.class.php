@@ -776,9 +776,10 @@ class kraken extends eqLogic
             count($ledger)
         ));
         $pairs = null;
+        $chartQuoteYears = [];
         $quotesChecked = 0;
         $quotesMissing = 0;
-        $report = TaxReport::summarize($ledger, $asOf, $exclusive, static function (string $asset, float $time, bool $indicative = false) use (&$pairs, &$quotesChecked, &$quotesMissing, $deadline, $publishProgress): ?float {
+        $report = TaxReport::summarize($ledger, $asOf, $exclusive, static function (string $asset, float $time, bool $indicative = false) use (&$pairs, &$chartQuoteYears, &$quotesChecked, &$quotesMissing, $deadline, $publishProgress): ?float {
             $pairs = $pairs ?? Api::getEuroPairs();
             if ($indicative) {
                 $asset = Market::underlyingAsset($asset);
@@ -793,6 +794,23 @@ class kraken extends eqLogic
                     if ($rate !== null) {
                         break;
                     }
+                }
+            }
+            if ($rate === null && $indicative && microtime(true) < $deadline) {
+                try {
+                    $rate = Api::getChartEuroRateAt($asset, $time);
+                    if ($rate !== null) {
+                        $year = (new DateTimeImmutable('@' . (int) $time))
+                            ->setTimezone(new DateTimeZone('Europe/Paris'))
+                            ->format('Y');
+                        $chartQuoteYears[$year] = true;
+                    }
+                } catch (RuntimeException $e) {
+                    log::add('kraken', 'debug', sprintf(
+                        __('Bilan fiscal : graphique historique Kraken indisponible pour %s : %s', __FILE__),
+                        $asset,
+                        $e->getMessage()
+                    ));
                 }
             }
             if ($rate === null) {
@@ -812,6 +830,12 @@ class kraken extends eqLogic
             }
             return $rate;
         });
+        foreach ($report['years'] as &$year) {
+            if (isset($chartQuoteYears[(string) $year['year']])) {
+                $year['valueSource'] = 'chart';
+            }
+        }
+        unset($year);
         log::add('kraken', 'debug', sprintf(
             __('Bilan fiscal : calcul terminé en %.1f s, %d années affichées, %d cours vérifiés dont %d sans cours.', __FILE__),
             microtime(true) - $startedAt,

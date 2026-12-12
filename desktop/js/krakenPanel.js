@@ -126,6 +126,9 @@
               const estimate = year.partialValue === null ? tax.dataset.unavailable : `${tax.dataset.partialValue} : ${money(year.partialValue)}`
               value = `${estimate} — ${tax.dataset.missingRates} : ${year.missingRates.join(', ')}`
             }
+            if (year.valueSource === 'chart' && (year.value !== null || year.partialValue !== null)) {
+              value += ` (${tax.dataset.chartSource})`
+            }
             appendRow(portfolio, [portfolioLabel, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
               money(year.purchases), money(year.proceeds), historical ? tax.dataset.beforeTaxRegime : money(year.basis), value])
             if (historical) continue
