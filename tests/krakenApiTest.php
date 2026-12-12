@@ -992,6 +992,9 @@ namespace Jeedom\Kraken {
     $valuationB->canRead = false;
     $panel = $renderPanel(['valuation' => '3']);
     expect(true, strpos($panel, 'href="#krakenPanelTax"') !== false
+        && strpos($panel, 'nav-primary kraken-panel-tabs') !== false
+        && strpos($panel, 'fas fa-chart-line') !== false
+        && strpos($panel, 'far fa-file-alt') !== false
         && strpos($panel, 'data-tax-form') !== false
         && strpos($panel, 'www.impots.gouv.fr/formulaire/2086/') !== false,
         'Le panneau propose un onglet fiscal avec la notice officielle');

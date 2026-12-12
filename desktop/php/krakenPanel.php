@@ -82,15 +82,16 @@ $escape = static function (string $text): string {
 };
 ?>
 
+<?php include_file('desktop', 'kraken', 'css', 'kraken'); ?>
 <div id="krakenPanel" class="container-fluid"
      data-loading="{{Chargement de l’historique…}}"
      data-no-data="{{Aucune donnée sur la période choisie dans Jeedom.}}"
      data-error="{{Impossible de charger cet historique.}}"
      data-no-charts="{{Graphiques indisponibles : Highcharts est introuvable.}}">
     <h2>{{Portefeuille Kraken}}</h2>
-    <ul class="nav nav-tabs" role="tablist">
-        <li class="active"><a href="#krakenPanelCharts" role="tab" data-toggle="tab">{{Graphiques}}</a></li>
-        <li><a href="#krakenPanelTax" role="tab" data-toggle="tab">{{Fiscalité française}}</a></li>
+    <ul class="nav nav-tabs nav-primary kraken-panel-tabs" role="tablist">
+        <li role="presentation" class="active"><a href="#krakenPanelCharts" aria-controls="krakenPanelCharts" role="tab" data-toggle="tab"><i class="fas fa-chart-line" aria-hidden="true"></i><span> {{Graphiques}}</span></a></li>
+        <li role="presentation"><a href="#krakenPanelTax" aria-controls="krakenPanelTax" role="tab" data-toggle="tab"><i class="far fa-file-alt" aria-hidden="true"></i><span> {{Fiscalité française}}</span></a></li>
     </ul>
     <div class="tab-content">
     <div id="krakenPanelCharts" class="tab-pane active" role="tabpanel">
