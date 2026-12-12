@@ -222,7 +222,7 @@ $escape = static function (string $text): string {
                     <input type="checkbox" id="krakenTaxExclusive">
                     {{Pour les années calculées, ce compte couvre tous les avoirs et toutes les opérations crypto du foyer fiscal, y compris les acquisitions antérieures.}}
                 </label></div>
-                <p class="help-block">{{La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Les appels à Kraken sont déclenchés uniquement par le bouton.}}</p>
+                <p class="help-block">{{La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Les appels à Kraken sont déclenchés uniquement par le bouton. Pour respecter les limites de l’API, la lecture complète peut prendre plusieurs minutes selon la taille de l’historique ; lancez un seul calcul à la fois.}}</p>
             </form>
             <p data-tax-status role="status"></p>
             <div data-tax-results hidden>

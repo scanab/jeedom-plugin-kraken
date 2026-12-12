@@ -469,17 +469,37 @@ class kraken extends eqLogic
         require_once __DIR__ . '/krakenTaxReport.class.php';
 
         $asOf = new DateTimeImmutable();
-        $deadline = microtime(true) + 20;
+        $deadline = microtime(true) + 180;
         $ledger = [];
         $cursors = [];
         $cursor = null;
         do {
             if (microtime(true) >= $deadline) {
-                throw new RuntimeException(__('Le registre Kraken n’a pas pu être lu en entier dans le délai imparti. Aucun bilan partiel n’est affiché.', __FILE__));
+                throw new RuntimeException(__('La lecture complète du registre Kraken a dépassé trois minutes. Aucun bilan partiel n’est affiché ; relancez le calcul plus tard.', __FILE__));
             }
-            [$page, $cursor] = $wallet->withPrivateApi(static function (string $key, string $secret, string $nonce) use ($cursor): array {
-                return Api::getLedgerPage($key, $secret, $nonce, $cursor);
-            });
+            if ($ledger !== []) {
+                usleep(6200000);
+            }
+            $attempt = 0;
+            while (true) {
+                try {
+                    [$page, $cursor] = $wallet->withPrivateApi(static function (string $key, string $secret, string $nonce) use ($cursor): array {
+                        return Api::getLedgerPage($key, $secret, $nonce, $cursor);
+                    });
+                    break;
+                } catch (RuntimeException $e) {
+                    if ($e->getCode() !== Api::RATE_LIMITED) {
+                        throw $e;
+                    }
+                    if ($attempt >= 2) {
+                        throw new RuntimeException(__('La limite de requêtes Kraken persiste après plusieurs tentatives. Attendez avant de relancer le calcul ; aucun bilan partiel n’est affiché.', __FILE__), 0, $e);
+                    }
+                    sleep(12 * (2 ** $attempt++));
+                    if (microtime(true) >= $deadline) {
+                        throw new RuntimeException(__('Kraken a maintenu la limite de requêtes. Relancez le calcul plus tard ; aucun bilan partiel n’est affiché.', __FILE__), 0, $e);
+                    }
+                }
+            }
             if (array_intersect_key($ledger, $page) !== [] || ($cursor !== null && isset($cursors[$cursor]))) {
                 throw new RuntimeException(__('La pagination du registre Kraken se répète. Aucun bilan partiel n’est affiché.', __FILE__));
             }
@@ -491,9 +511,6 @@ class kraken extends eqLogic
 
         $pairs = null;
         return TaxReport::summarize($ledger, $asOf, $exclusive, static function (string $asset, float $time) use (&$pairs, $deadline): ?float {
-            if (microtime(true) >= $deadline) {
-                return null;
-            }
             $pairs = $pairs ?? Api::getEuroPairs();
             return isset($pairs[$asset]) && microtime(true) < $deadline ? Api::getEuroRateAt($pairs[$asset], $time) : null;
         });

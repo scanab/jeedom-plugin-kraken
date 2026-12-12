@@ -13,6 +13,9 @@ final class Api
     private const WEBSOCKET_TOKEN_PATH = '/0/private/GetWebSocketsToken';
     private const LEDGER_PATH = '/0/private/Ledgers';
     public const INVALID_CREDENTIALS = 401;
+    public const RATE_LIMITED = 429;
+    private static $lastHistoricalTradeRequestAt = 0.0;
+    private static $historicalTradeRates = [];
 
     public static function decodeSecret(string $apiKey, string $apiSecret): string
     {
@@ -109,6 +112,7 @@ final class Api
     public static function getEuroPairs(): array
     {
         $result = self::request('/0/public/AssetPairs', [CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 4])->result ?? null;
+        self::$lastHistoricalTradeRequestAt = microtime(true);
         if (!$result instanceof stdClass) {
             throw new RuntimeException(__('La liste des marchés Kraken est invalide.', __FILE__));
         }
@@ -131,10 +135,31 @@ final class Api
 
     public static function getEuroRateAt(string $pair, float $time): ?float
     {
+        $cacheKey = $pair . ':' . sprintf('%.6f', $time);
+        if (array_key_exists($cacheKey, self::$historicalTradeRates)) {
+            return self::$historicalTradeRates[$cacheKey];
+        }
         $since = (int) floor($time - 60) . '000000000';
-        $result = self::request('/0/public/Trades?' . http_build_query([
-            'pair' => $pair, 'since' => $since, 'count' => 1000,
-        ]), [CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 4])->result ?? null;
+        $wait = 1.1 - (microtime(true) - self::$lastHistoricalTradeRequestAt);
+        if ($wait > 0) {
+            usleep((int) ceil($wait * 1000000));
+        }
+        try {
+            $result = self::request('/0/public/Trades?' . http_build_query([
+                'pair' => $pair, 'since' => $since, 'count' => 1000,
+            ]), [CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 4])->result ?? null;
+            self::$lastHistoricalTradeRequestAt = microtime(true);
+        } catch (RuntimeException $e) {
+            self::$lastHistoricalTradeRequestAt = microtime(true);
+            if ($e->getCode() !== self::RATE_LIMITED) {
+                throw $e;
+            }
+            sleep(5);
+            $result = self::request('/0/public/Trades?' . http_build_query([
+                'pair' => $pair, 'since' => $since, 'count' => 1000,
+            ]), [CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 4])->result ?? null;
+            self::$lastHistoricalTradeRequestAt = microtime(true);
+        }
         $trades = $result->{$pair} ?? null;
         if (!is_array($trades)) {
             throw new RuntimeException(__('Les transactions publiques Kraken sont invalides.', __FILE__));
@@ -148,13 +173,13 @@ final class Api
             }
             $lastTime = (float) $trade[2];
             if ($lastTime > $time) {
-                return $rate;
+                return self::$historicalTradeRates[$cacheKey] = $rate;
             }
             if ($lastTime >= $time - 60) {
                 $rate = (float) $trade[0];
             }
         }
-        return count($trades) < 1000 ? $rate : null;
+        return self::$historicalTradeRates[$cacheKey] = (count($trades) < 1000 ? $rate : null);
     }
 
     /** @return array<string, float> Dernier cours par paire, avec les symboles publics Kraken. */
@@ -253,7 +278,11 @@ final class Api
                 throw new RuntimeException(__('Nonce refusé par Kraken. Vérifiez l’horloge de Jeedom et utilisez une clé dédiée.', __FILE__));
             }
             if (in_array('EAPI:Rate limit exceeded', $data->error, true)) {
-                throw new RuntimeException(__('La limite de requêtes Kraken est atteinte. Attendez avant de relancer le calcul ou l’actualisation.', __FILE__));
+                throw new RuntimeException(__('La limite de requêtes privées Kraken est atteinte pour cette clé.', __FILE__), self::RATE_LIMITED);
+            }
+            if (in_array('EGeneral:Too many requests', $data->error, true)
+                || in_array('EGeneral:Rate limit exceeded', $data->error, true)) {
+                throw new RuntimeException(__('La limite de requêtes publiques Kraken est atteinte pour cette adresse IP.', __FILE__), self::RATE_LIMITED);
             }
             if (in_array('EGeneral:Temporary lockout', $data->error, true)) {
                 throw new RuntimeException(__('Kraken a temporairement bloqué les requêtes API depuis cette adresse IP.', __FILE__));

@@ -346,9 +346,20 @@ namespace Jeedom\Kraken {
     );
     expect([], getMockBalances('{"error":[],"result":{}}'), 'Un portefeuille vide est un relevé valide');
 
+    $GLOBALS['reply'] = '{"error":["EAPI:Rate limit exceeded"]}';
+    try {
+        Api::getLedgerPage('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376596', null);
+        throw new \LogicException('Une limite d’appels du registre ne doit pas produire de page vide.');
+    } catch (\RuntimeException $e) {
+        expect(Api::RATE_LIMITED, $e->getCode(), 'La limite Kraken est distinguée pour permettre un recul puis une nouvelle tentative');
+    }
+
     $GLOBALS['reply'] = '{"error":[],"result":{"XXBTZEUR":[["10","1",1741005600],["20","1",1741005625],["30","1",1741005640]]}}';
     expect(20.0, Api::getEuroRateAt('XXBTZEUR', 1741005630.0), 'Seul le dernier cours antérieur à la cession est utilisé');
     expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Les cours historiques n’utilisent pas la clé privée');
+    $tradeRequest = $GLOBALS['requestUrl'];
+    expect(20.0, Api::getEuroRateAt('XXBTZEUR', 1741005630.0), 'Un cours historique déjà consulté est réutilisé');
+    expect($tradeRequest, $GLOBALS['requestUrl'], 'Un cours en cache ne déclenche aucun nouvel appel');
     expect(null, Api::getEuroRateAt('XXBTZEUR', 1741005705.0), 'Un cours historique de plus d’une minute est écarté');
 
     $GLOBALS['reply'] = '{"error":[],"result":{"token":"fake-websocket-token","expires":900}}';

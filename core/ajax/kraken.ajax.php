@@ -16,6 +16,7 @@ try {
         if (config::byKey('displayDesktopPanel', 'kraken', 0) == 0) {
             throw new RuntimeException(__('Le panneau Kraken n’est pas activé.', __FILE__), 401);
         }
+        set_time_limit(180);
         ajax::success(kraken::getAnnualTaxReport(init('walletId'), init('exclusive') === '1'));
     }
     if (!isConnect('admin')) {
