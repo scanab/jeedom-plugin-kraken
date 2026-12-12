@@ -60,7 +60,7 @@ La répartition relit les soldes à son propre rythme et reprend l’unité de l
 ### Suivi des cours
 
 1. Ajoutez un équipement **Suivi des cours** et choisissez une **Devise de référence**, par exemple **EUR**. Aucun compte Kraken ni portefeuille source n’est nécessaire.
-2. Dans l’onglet **Commandes**, cliquez sur **Ajouter une commande**, sélectionnez un actif dans la liste et validez. Répétez l’opération pour chaque actif souhaité, puis sauvegardez. Sans sélection, seules **Actualiser** et **Dernière actualisation réussie** sont créées.
+2. Dans l’onglet **Commandes**, cliquez sur **Ajouter un cours** en haut à droite, sélectionnez un actif dans la liste et validez. Répétez l’opération pour chaque actif souhaité, puis sauvegardez. Sans sélection, seules **Actualiser** et **Dernière actualisation réussie** sont créées.
 3. Activez l’équipement pour recevoir les cotations. Par exemple, **Cours BTC** indique combien vaut **1 BTC** dans la devise de référence. Les cours sont historisés par défaut et vous pouvez retirer les commandes que vous ne souhaitez plus suivre.
 
 La liste est construite à partir des marchés Kraken. Le plugin utilise le dernier cours connu, en privilégiant une paire directe. Si une conversion intermédiaire est nécessaire, le cours est une estimation. Si un cours devient indisponible, sa dernière valeur est conservée et l’erreur est signalée. Pour ne pas mélanger les unités dans un même historique, créez un équipement distinct par devise de référence.

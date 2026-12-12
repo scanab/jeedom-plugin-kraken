@@ -222,11 +222,16 @@ include_file('desktop', 'kraken', 'css', 'kraken');
             </div>
             <div class="tab-pane" id="commandtab" role="tabpanel">
                 <p id="krakenAutomaticCommandHelp">{{Les commandes par actif apparaissent après la sauvegarde d’un équipement actif et configuré. Si de nouveaux actifs apparaissent ensuite, rechargez la page pour les voir.}}</p>
-                <div id="krakenPriceCommandControls" class="clearfix" hidden>
-                    <button type="button" id="krakenAddPriceCommand" class="btn btn-info btn-xs pull-right">
-                        <i class="fas fa-plus-circle" aria-hidden="true"></i> {{Ajouter une commande}}
-                    </button>
-                    <p>{{Ajoutez un cours par actif à suivre, puis sauvegardez l’équipement.}}</p>
+                <div id="krakenPriceCommandControls" hidden>
+                    <div class="clearfix">
+                        <div class="input-group pull-right" style="display:inline-flex;margin-top:5px;">
+                            <span class="input-group-btn">
+                                <button type="button" id="krakenAddPriceCommand" class="btn btn-info btn-xs rounded">
+                                    <i class="fas fa-plus-circle" aria-hidden="true"></i> {{Ajouter un cours}}
+                                </button>
+                            </span>
+                        </div>
+                    </div>
                     <p id="krakenPriceCommandStatus" class="help-block" aria-live="polite"></p>
                 </div>
                 <div class="table-responsive">
