@@ -8,6 +8,7 @@
     const form = tax.querySelector('[data-tax-form]')
     if (form) {
       const status = tax.querySelector('[data-tax-status]')
+      const progress = tax.querySelector('[data-tax-progress]')
       const wallet = tax.querySelector('#krakenTaxWallet')
       const exclusive = tax.querySelector('#krakenTaxExclusive')
       const button = form.querySelector('button')
@@ -25,9 +26,14 @@
         for (const value of values) row.insertCell().textContent = value
       }
 
+      function setCalculating(calculating) {
+        button.disabled = calculating
+        progress.hidden = !calculating
+      }
+
       form.addEventListener('change', () => {
         request++
-        button.disabled = false
+        setCalculating(false)
         results.hidden = true
         status.textContent = ''
       })
@@ -35,7 +41,7 @@
       form.addEventListener('submit', async event => {
         event.preventDefault()
         const current = ++request
-        button.disabled = true
+        setCalculating(true)
         results.hidden = true
         status.textContent = tax.dataset.loading
         try {
@@ -84,7 +90,7 @@
         } catch (error) {
           if (current === request && panel.isConnected) status.textContent = error.message || tax.dataset.error
         } finally {
-          if (current === request) button.disabled = false
+          if (current === request) setCalculating(false)
         }
       })
     }

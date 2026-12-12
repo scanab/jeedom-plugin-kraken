@@ -115,7 +115,7 @@ Les courbes utilisent les commandes numériques visibles et historisées et la p
 
 ### Fiscalité française
 
-Dans **Accueil → Kraken → Fiscalité française**, sélectionnez un portefeuille puis cliquez sur **Calculer le bilan annuel**. Il faut ajouter la permission **Interroger les écritures du registre** (**Query ledger entries**) à la clé en lecture seule. La consultation du panneau seule ne charge rien ; le bilan n’est ni enregistré ni envoyé aux impôts.
+Dans **Accueil → Kraken → Fiscalité française**, sélectionnez un portefeuille puis cliquez sur **Calculer le bilan annuel**. Une barre animée indique que le calcul est en cours, sans afficher de pourcentage. Il faut ajouter la permission **Interroger les écritures du registre** (**Query ledger entries**) à la clé en lecture seule. La consultation du panneau seule ne charge rien ; le bilan n’est ni enregistré ni envoyé aux impôts.
 
 Le bilan présente les cessions et les mouvements EUR inscrits dans le registre du compte Spot par défaut, par année civile à partir de l’historique disponible (au plus tôt 2019). L’année en cours est provisoire. Ne confirmez le périmètre que si ce compte couvre tout le portefeuille et toutes les opérations crypto du foyer, y compris les acquisitions antérieures. L’outil ne rapproche pas d’autres comptes ni wallets.
 

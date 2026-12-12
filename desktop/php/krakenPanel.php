@@ -226,6 +226,10 @@ $escape = static function (string $text): string {
                 <p class="help-block">{{La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Les appels à Kraken sont déclenchés uniquement par le bouton. Pour respecter les limites de l’API, la lecture complète peut prendre plusieurs minutes selon la taille de l’historique ; lancez un seul calcul à la fois.}}</p>
             </form>
             <p data-tax-status role="status"></p>
+            <div class="progress" data-tax-progress hidden>
+                <div class="progress-bar progress-bar-striped active" role="progressbar"
+                     aria-label="{{Calcul du bilan fiscal en cours}}" style="width: 100%"></div>
+            </div>
             <div data-tax-results hidden>
                 <h4>{{Cessions et estimation fiscale (EUR)}}</h4>
                 <div class="table-responsive"><table class="table table-condensed table-striped">

@@ -95,9 +95,10 @@ test('total and balance histories remain single line charts', async () => {
   assert.equal(charts[0].series.length, 1)
 })
 
-test('fiscal estimates load only on demand and a change of wallet invalidates the displayed report', async () => {
+test('fiscal estimates show progress only while the current request is running', async () => {
   const callbacks = {}
   const requests = []
+  const respond = []
   const rows = () => ({
     values: [],
     replaceChildren() { this.values = [] },
@@ -113,13 +114,14 @@ test('fiscal estimates load only on demand and a change of wallet invalidates th
     '#krakenTaxWallet': { value: '5' },
     '#krakenTaxExclusive': { checked: false },
     '[data-tax-status]': {},
+    '[data-tax-progress]': { hidden: true },
     '[data-tax-results]': { hidden: true },
     '[data-tax-years]': rows(),
     '[data-tax-portfolio]': rows(),
     '[data-tax-details]': { replaceChildren() {} }
   }
   const tax = {
-    dataset: { loading: 'loading', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
+    dataset: { loading: 'loading', error: 'failed', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
     querySelector: selector => elements[selector]
   }
   const panel = {
@@ -131,24 +133,43 @@ test('fiscal estimates load only on demand and a change of wallet invalidates th
     document: { getElementById: () => panel },
     jeedomUI: { setHistoryModalHandler() {} },
     URLSearchParams,
-    fetch: async (_url, { body }) => {
+    fetch: (_url, { body }) => {
       requests.push(Object.fromEntries(body))
-      return {
-        ok: true,
-        json: async () => ({ state: 'ok', result: { asOf: '12/12/2026 12:00:00', years: [
-          { year: 2026, provisional: true, proceeds: 200, fees: 0, recovered: null, gain: null, status: 'unconfirmed',
-            deposits: 500, withdrawals: 300, purchases: 400, basis: null, value: 500, sales: [] }
-        ] } })
-      }
+      return new Promise(resolve => respond.push(resolve))
     }
   })
+  const progress = elements['[data-tax-progress]']
+  const submit = () => callbacks.submit({ preventDefault() {} })
   assert.equal(requests.length, 0)
-  await callbacks.submit({ preventDefault() {} })
+  assert.equal(progress.hidden, true)
+  const first = submit()
+  assert.equal(progress.hidden, false)
+  respond.shift()({
+    ok: true,
+    json: async () => ({ state: 'ok', result: { asOf: '12/12/2026 12:00:00', years: [
+      { year: 2026, provisional: true, proceeds: 200, fees: 0, recovered: null, gain: null, status: 'unconfirmed',
+        deposits: 500, withdrawals: 300, purchases: 400, basis: null, value: 500, sales: [] }
+    ] } })
+  })
+  await first
   assert.deepEqual(requests, [{ action: 'getAnnualTaxReport', walletId: '5', exclusive: '0' }])
   const row = elements['[data-tax-years]'].values[0].map(cell => cell.textContent)
   assert.equal(row[0], '2026 (provisional)')
   assert.deepEqual(row.slice(-3), ['unavailable', 'unavailable', 'unconfirmed'])
   assert.equal(elements['[data-tax-results]'].hidden, false)
+  assert.equal(progress.hidden, true)
   callbacks.change()
   assert.equal(elements['[data-tax-results]'].hidden, true)
+
+  const stale = submit()
+  callbacks.change()
+  assert.equal(progress.hidden, true)
+  const current = submit()
+  respond.shift()({ ok: false })
+  await stale
+  assert.equal(progress.hidden, false)
+  respond.shift()({ ok: false })
+  await current
+  assert.equal(elements['[data-tax-status]'].textContent, 'failed')
+  assert.equal(progress.hidden, true)
 })
