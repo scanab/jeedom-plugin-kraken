@@ -2,6 +2,93 @@
   const panel = document.getElementById('krakenPanel')
   const valuation = panel.querySelector('#krakenPanelValuation')
   const allocation = panel.querySelector('#krakenPanelAllocationSelect')
+  const tax = panel.querySelector('#krakenPanelTax')
+
+  if (tax) {
+    const form = tax.querySelector('[data-tax-form]')
+    if (form) {
+      const status = tax.querySelector('[data-tax-status]')
+      const wallet = tax.querySelector('#krakenTaxWallet')
+      const exclusive = tax.querySelector('#krakenTaxExclusive')
+      const button = form.querySelector('button')
+      const results = tax.querySelector('[data-tax-results]')
+      const years = tax.querySelector('[data-tax-years]')
+      const portfolio = tax.querySelector('[data-tax-portfolio]')
+      const details = tax.querySelector('[data-tax-details]')
+      const template = tax.querySelector('[data-tax-detail-template]')
+      const format = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      const money = value => Number.isFinite(value) ? format.format(value) : tax.dataset.unavailable
+      let request = 0
+
+      function appendRow(table, values) {
+        const row = table.insertRow()
+        for (const value of values) row.insertCell().textContent = value
+      }
+
+      form.addEventListener('change', () => {
+        request++
+        button.disabled = false
+        results.hidden = true
+        status.textContent = ''
+      })
+
+      form.addEventListener('submit', async event => {
+        event.preventDefault()
+        const current = ++request
+        button.disabled = true
+        results.hidden = true
+        status.textContent = tax.dataset.loading
+        try {
+          const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', {
+            method: 'POST',
+            body: new URLSearchParams({ action: 'getAnnualTaxReport', walletId: wallet.value, exclusive: exclusive.checked ? '1' : '0' })
+          })
+          if (!response.ok) throw new Error(tax.dataset.error)
+          const data = await response.json()
+          if (current !== request || !panel.isConnected) return
+          if (data?.state !== 'ok' || typeof data?.result?.asOf !== 'string' || !Array.isArray(data?.result?.years)) {
+            const message = typeof data?.result === 'string'
+              ? new DOMParser().parseFromString(data.result, 'text/html').body.textContent.trim()
+              : ''
+            throw new Error(message || tax.dataset.error)
+          }
+          years.replaceChildren()
+          portfolio.replaceChildren()
+          details.replaceChildren()
+          for (const year of data.result.years) {
+            const label = year.year + (year.provisional ? ` (${tax.dataset.provisional})` : '')
+            const outcome = tax.dataset[year.status] || tax.dataset.error
+            appendRow(years, [label, money(year.proceeds), money(year.fees), money(year.recovered), money(year.gain),
+              year.reason ? `${outcome} — ${year.reason}` : outcome])
+            appendRow(portfolio, [label, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
+              money(year.purchases), money(year.basis), money(year.value)])
+            if (year.sales.length === 0) continue
+            const detail = document.createElement('details')
+            const summary = document.createElement('summary')
+            summary.textContent = label
+            const scroll = document.createElement('div')
+            scroll.className = 'table-responsive'
+            const table = template.cloneNode(true)
+            table.removeAttribute('data-tax-detail-template')
+            table.hidden = false
+            for (const sale of year.sales) {
+              appendRow(table.tBodies[0], [sale.date, sale.asset, ...['gross', 'fee', 'net', 'portfolio', 'basis', 'recovered', 'gain']
+                .map(key => money(sale[key]))])
+            }
+            scroll.append(table)
+            detail.append(summary, scroll)
+            details.append(detail)
+          }
+          status.textContent = `${tax.dataset.asOf} ${data.result.asOf} (Europe/Paris)`
+          results.hidden = false
+        } catch (error) {
+          if (current === request && panel.isConnected) status.textContent = error.message || tax.dataset.error
+        } finally {
+          if (current === request) button.disabled = false
+        }
+      })
+    }
+  }
 
   function showPanel(allocationId) {
     const params = new URLSearchParams({ v: 'd', m: 'kraken', p: 'krakenPanel', valuation: valuation.value })
@@ -9,7 +96,7 @@
     jeedomUtils.loadPage('index.php?' + params)
   }
 
-  valuation.addEventListener('change', () => showPanel())
+  valuation?.addEventListener('change', () => showPanel())
   allocation?.addEventListener('change', () => showPanel(allocation.value))
   jeedomUI.setHistoryModalHandler()
 

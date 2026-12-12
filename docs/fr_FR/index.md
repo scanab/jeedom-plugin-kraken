@@ -25,7 +25,7 @@ Vous pouvez vous arrêter au portefeuille si vous voulez seulement consulter vos
 
 Dans **Plugins → Gestion des plugins → Kraken**, la section **Configuration** affiche le numéro de version du plugin, suivi de **(beta)** si Jeedom identifie l’installation comme bêta.
 
-Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le panneau desktop** et sauvegardez si vous voulez accéder aux graphiques. Cette option est décochée par défaut. Après avoir rechargé Jeedom, ouvrez **Accueil → Kraken**. Le [panneau Kraken](#panneau-kraken) nécessite une valorisation active et ne déclenche aucun appel à Kraken.
+Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le panneau desktop** et sauvegardez si vous voulez accéder au panneau. Cette option est décochée par défaut. Après avoir rechargé Jeedom, ouvrez **Accueil → Kraken**. Les graphiques nécessitent une valorisation active et ne déclenchent aucun appel à Kraken. Le bilan fiscal, lui, nécessite un portefeuille actif et charge le registre à la demande.
 
 ## Onglet Équipement
 
@@ -112,6 +112,14 @@ Après avoir activé le panneau, ouvrez **Accueil → Kraken** et choisissez une
 Dans les aires empilées, l’actif le plus important selon sa dernière valeur connue est en bas. Cliquez sur un actif dans la légende pour masquer ou réafficher sa courbe. Masquer un actif ne recalcule pas les pourcentages des autres. Dans les sélecteurs individuels, les actifs sont triés par dernière valeur décroissante, avec la valeur et l’unité entre parenthèses.
 
 Les courbes utilisent les commandes numériques visibles et historisées et la période d’affichage de l’historique configurée dans Jeedom. Les aires conservent la dernière valeur entre deux relevés, mais n’affichent rien avant le premier point connu.
+
+### Fiscalité française
+
+Dans **Accueil → Kraken → Fiscalité française**, sélectionnez un portefeuille puis cliquez sur **Calculer le bilan annuel**. Il faut ajouter la permission **Interroger les écritures du registre** (**Query ledger entries**) à la clé en lecture seule. La consultation du panneau seule ne charge rien ; le bilan n’est ni enregistré ni envoyé aux impôts.
+
+Le bilan présente les cessions et les mouvements EUR inscrits dans le registre du compte Spot par défaut, par année civile à partir de l’historique disponible (au plus tôt 2019). L’année en cours est provisoire. Ne confirmez le périmètre que si ce compte couvre tout le portefeuille et toutes les opérations crypto du foyer, y compris les acquisitions antérieures. L’outil ne rapproche pas d’autres comptes ni wallets.
+
+Seuls les achats et ventes contre euros et les échanges crypto-crypto sans soulte ni frais font partie du calcul. Les historiques incohérents, les opérations hors périmètre (notamment les transferts crypto, Earn, marge et dérivés) ou les cours manquants empêchent le calcul fiscal à partir de l’année concernée. Les cours des autres actifs sont estimés à partir des transactions publiques Kraken sur une paire directe en EUR, au plus une minute avant la date retenue. L’écran détaille les années d’application et renvoie à la [méthode de calcul du BOFiP](https://bofip.impots.gouv.fr/bofip/11968-PGP.html/identifiant%3DBOI-RPPM-PVBMC-30-20-20190902), à l’[annexe 2086](https://www.impots.gouv.fr/formulaire/2086/declaration-des-plus-ou-moins-values-de-cessions-dactifs-numeriques) et au [formulaire 3916-bis](https://www.impots.gouv.fr/formulaire/3916/declaration-par-un-resident-dun-compte-letranger-ou-dun-contrat-de-capitalisation-o). Le plugin ne calcule pas l’impôt.
 
 ## Dépannage
 

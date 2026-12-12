@@ -2,6 +2,7 @@
 
 use Jeedom\Kraken\Api;
 use Jeedom\Kraken\Market;
+use Jeedom\Kraken\TaxReport;
 
 require_once __DIR__ . '/krakenApi.class.php';
 require_once __DIR__ . '/krakenMarket.class.php';
@@ -387,9 +388,12 @@ class kraken extends eqLogic
         return self::findSourceWallet($this->getConfiguration('walletId'), $this->getId());
     }
 
-    private static function findSourceWallet($id, $excludedId = null): self
+    private static function findSourceWallet($id, $excludedId = null, bool $requireRead = false): self
     {
         $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
+        if ($requireRead && (!$source instanceof self || !$source->hasRight('r'))) {
+            throw new RuntimeException(__('Portefeuille Kraken inaccessible.', __FILE__), 401);
+        }
         if (!$source instanceof self || !$source->isWallet() || ($excludedId !== null && $source->getId() == $excludedId)) {
             throw new krakenRefreshDeferred(__('Sélectionnez un portefeuille Kraken source, différent de cet équipement.', __FILE__));
         }
@@ -459,7 +463,55 @@ class kraken extends eqLogic
         $this->updateRefreshDate();
     }
 
+    public static function getAnnualTaxReport($walletId, bool $exclusive): array
+    {
+        $wallet = self::findSourceWallet($walletId, null, true);
+        require_once __DIR__ . '/krakenTaxReport.class.php';
+
+        $asOf = new DateTimeImmutable();
+        $deadline = microtime(true) + 20;
+        $ledger = [];
+        $cursors = [];
+        $cursor = null;
+        do {
+            if (microtime(true) >= $deadline) {
+                throw new RuntimeException(__('Le registre Kraken n’a pas pu être lu en entier dans le délai imparti. Aucun bilan partiel n’est affiché.', __FILE__));
+            }
+            [$page, $cursor] = $wallet->withPrivateApi(static function (string $key, string $secret, string $nonce) use ($cursor): array {
+                return Api::getLedgerPage($key, $secret, $nonce, $cursor);
+            });
+            if (array_intersect_key($ledger, $page) !== [] || ($cursor !== null && isset($cursors[$cursor]))) {
+                throw new RuntimeException(__('La pagination du registre Kraken se répète. Aucun bilan partiel n’est affiché.', __FILE__));
+            }
+            $ledger += $page;
+            if ($cursor !== null) {
+                $cursors[$cursor] = true;
+            }
+        } while ($cursor !== null);
+
+        $pairs = null;
+        return TaxReport::summarize($ledger, $asOf, $exclusive, static function (string $asset, float $time) use (&$pairs, $deadline): ?float {
+            if (microtime(true) >= $deadline) {
+                return null;
+            }
+            $pairs = $pairs ?? Api::getEuroPairs();
+            return isset($pairs[$asset]) && microtime(true) < $deadline ? Api::getEuroRateAt($pairs[$asset], $time) : null;
+        });
+    }
+
     private function refreshWallet(bool $snapshotOnly = false): array
+    {
+        return $this->withPrivateApi(function (string $key, string $secret, string $nonce) use ($snapshotOnly): array {
+            $balances = $snapshotOnly ? Api::getWalletBalances($key, $secret, $nonce) : Api::getBalances($key, $secret, $nonce);
+            if (!$snapshotOnly) {
+                $this->updateAssetCommands(self::BALANCE_PREFIX, __('Solde', __FILE__), $balances);
+                $this->updateRefreshDate();
+            }
+            return $balances;
+        });
+    }
+
+    private function withPrivateApi(callable $request): array
     {
         $encrypted = $this->getConfiguration(self::CREDENTIALS);
         if ($encrypted === '') {
@@ -493,21 +545,15 @@ class kraken extends eqLogic
                 throw new RuntimeException(__('Impossible de sauvegarder le nonce Kraken.', __FILE__));
             }
             try {
-                $balances = $snapshotOnly
-                    ? Api::getWalletBalances($credentials[0], $credentials[1], $nonce)
-                    : Api::getBalances($credentials[0], $credentials[1], $nonce);
+                $result = $request($credentials[0], $credentials[1], $nonce);
             } catch (RuntimeException $e) {
                 if ($e->getCode() === Api::INVALID_CREDENTIALS) {
                     $this->setStatus('krakenRejectedCredentials', hash('sha256', $encrypted));
                 }
                 throw $e;
             }
-            if (!$snapshotOnly) {
-                $this->updateAssetCommands(self::BALANCE_PREFIX, __('Solde', __FILE__), $balances);
-                $this->updateRefreshDate();
-            }
             $this->setStatus('krakenRejectedCredentials', '');
-            return $balances;
+            return $result;
         } finally {
             fclose($handle);
         }

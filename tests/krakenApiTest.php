@@ -346,6 +346,11 @@ namespace Jeedom\Kraken {
     );
     expect([], getMockBalances('{"error":[],"result":{}}'), 'Un portefeuille vide est un relevé valide');
 
+    $GLOBALS['reply'] = '{"error":[],"result":{"XXBTZEUR":[["10","1",1741005600],["20","1",1741005625],["30","1",1741005640]]}}';
+    expect(20.0, Api::getEuroRateAt('XXBTZEUR', 1741005630.0), 'Seul le dernier cours antérieur à la cession est utilisé');
+    expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Les cours historiques n’utilisent pas la clé privée');
+    expect(null, Api::getEuroRateAt('XXBTZEUR', 1741005705.0), 'Un cours historique de plus d’une minute est écarté');
+
     $GLOBALS['reply'] = '{"error":[],"result":{"token":"fake-websocket-token","expires":900}}';
     $walletBalances = withMockWebSocketServer(static function () {
         return Api::getWalletBalances('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376595');
@@ -829,7 +834,6 @@ namespace Jeedom\Kraken {
     $wallet = $makeEquipment(5, $credentials);
     $allocation = $makeEquipment(6, ['equipmentType' => 'allocation', 'valuationId' => '3']);
     \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet, 6 => $allocation];
-
     $requests = [];
     $GLOBALS['reply'] = static function ($url) use (&$requests) {
         $requests[] = $url;
@@ -899,6 +903,28 @@ namespace Jeedom\Kraken {
         expect([['kraken', 'error', 'Kraken Test : Impossible de lire le dernier nonce Kraken.']],
             \log::$messages, 'Un vrai problème de nonce reste journalisé');
         \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet, 6 => $allocation];
+
+        expect(1, file_put_contents($nonceFile, '0'), 'Réinitialisation du nonce de test');
+        $pageRequests = [];
+        $GLOBALS['reply'] = static function ($url) use (&$pageRequests): string {
+            expect('https://api.kraken.com/0/private/Ledgers', $url, 'Bilan lu dans le registre privé');
+            $body = json_decode($GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], true, 512, JSON_THROW_ON_ERROR);
+            expect(true, $body['with_cursor'], 'Pagination au curseur demandée');
+            $pageRequests[] = $body;
+            $second = isset($body['cursor']);
+            $ledger = [$second ? 'first' : 'last' => [
+                'refid' => $second ? 'A' : 'B', 'time' => time() - ($second ? 3600 : 1800),
+                'type' => 'deposit', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
+                'amount' => $second ? '40' : '60', 'fee' => '0', 'balance' => $second ? '40' : '100',
+            ]];
+            return json_encode(['error' => [], 'result' => [
+                'ledger' => $ledger, 'cursor' => $second ? new \stdClass() : ['next' => 'next+page='],
+            ]], JSON_THROW_ON_ERROR);
+        };
+        $report = \kraken::getAnnualTaxReport('5', true);
+        expect(100.0, array_sum(array_column($report['years'], 'deposits')), 'Les deux pages du registre alimentent le bilan');
+        expect('next+page=', $pageRequests[1]['cursor'], 'Le curseur Kraken est transmis intact');
+        expect(true, $pageRequests[1]['nonce'] > $pageRequests[0]['nonce'], 'Un nouveau nonce est signé à chaque page');
     } finally {
         if (is_file($nonceFile)) {
             unlink($nonceFile);
@@ -954,6 +980,10 @@ namespace Jeedom\Kraken {
     $allocation->getCmd('info', 'allocation:SOL')->setIsHistorized(0);
     $valuationB->canRead = false;
     $panel = $renderPanel(['valuation' => '3']);
+    expect(true, strpos($panel, 'href="#krakenPanelTax"') !== false
+        && strpos($panel, 'data-tax-form') !== false
+        && strpos($panel, 'www.impots.gouv.fr/formulaire/2086/') !== false,
+        'Le panneau propose un onglet fiscal avec la notice officielle');
     $coreUi = strpos($panel, 'file=desktop/common/js/ui.js');
     $panelJs = strpos($panel, 'file=plugins/kraken/desktop/js/krakenPanel.js');
     expect(true, $coreUi !== false && $panelJs !== false && $coreUi < $panelJs,
@@ -991,6 +1021,12 @@ namespace Jeedom\Kraken {
     expect(true, strpos($renderPanel(), 'Le portefeuille source est indisponible.') !== false,
         'La lecture de la valorisation ne donne pas accès aux soldes du portefeuille source');
     expect(2, count($requests), 'Consulter le panneau ne lance aucun appel à Kraken');
+    try {
+        \kraken::getAnnualTaxReport('5', true);
+        throw new \LogicException('Un portefeuille sans droit de lecture ne doit pas exposer son registre.');
+    } catch (\RuntimeException $e) {
+        expect(401, $e->getCode(), 'Les droits de lecture s’appliquent aussi au bilan fiscal');
+    }
 
     $symbols = ['BTC', 'ETH', 'NEW-ASSET', 'USD'];
     $GLOBALS['status'] = 200;

@@ -9,6 +9,7 @@ if (config::byKey('displayDesktopPanel', 'kraken', 0) == 0) {
 
 $equipments = [];
 $valuations = [];
+$wallets = [];
 foreach (kraken::byType('kraken', true) as $equipment) {
     if (!$equipment->hasRight('r')) {
         continue;
@@ -17,22 +18,22 @@ foreach (kraken::byType('kraken', true) as $equipment) {
     if ($equipment->isValuation()) {
         $valuations[$equipment->getId()] = $equipment;
     }
+    if ($equipment->isWallet()) {
+        $wallets[$equipment->getId()] = $equipment;
+    }
 }
-if ($valuations === []) {
+if ($valuations === [] && $wallets === []) {
     echo '<p class="alert alert-info">{{Aucune valorisation Kraken active et accessible.}}</p>';
     return;
 }
 
 $valuationId = filter_var(init('valuation', array_key_first($valuations)), FILTER_VALIDATE_INT);
 $valuation = $valuations[$valuationId] ?? null;
-if ($valuation === null) {
+if ($valuation === null && $valuations !== []) {
     throw new RuntimeException(__('Cette valorisation Kraken est indisponible.', __FILE__));
 }
-$wallet = $equipments[filter_var($valuation->getConfiguration('walletId'), FILTER_VALIDATE_INT)] ?? null;
-if ($wallet !== null && !$wallet->isWallet()) {
-    $wallet = null;
-}
-$allocations = array_filter($equipments, static function (kraken $equipment) use ($valuationId): bool {
+$wallet = $wallets[filter_var($valuation === null ? null : $valuation->getConfiguration('walletId'), FILTER_VALIDATE_INT)] ?? null;
+$allocations = $valuation === null ? [] : array_filter($equipments, static function (kraken $equipment) use ($valuationId): bool {
     return $equipment->isAllocation()
         && filter_var($equipment->getConfiguration('valuationId'), FILTER_VALIDATE_INT) === $valuationId;
 });
@@ -87,6 +88,15 @@ $escape = static function (string $text): string {
      data-error="{{Impossible de charger cet historique.}}"
      data-no-charts="{{Graphiques indisponibles : Highcharts est introuvable.}}">
     <h2>{{Portefeuille Kraken}}</h2>
+    <ul class="nav nav-tabs" role="tablist">
+        <li class="active"><a href="#krakenPanelCharts" role="tab" data-toggle="tab">{{Graphiques}}</a></li>
+        <li><a href="#krakenPanelTax" role="tab" data-toggle="tab">{{Fiscalité française}}</a></li>
+    </ul>
+    <div class="tab-content">
+    <div id="krakenPanelCharts" class="tab-pane active" role="tabpanel">
+    <?php if ($valuation === null) { ?>
+        <p class="alert alert-info">{{Aucune valorisation Kraken active et accessible.}}</p>
+    <?php } else { ?>
     <div class="form-inline">
         <label for="krakenPanelValuation">{{Valorisation}}</label>
         <select id="krakenPanelValuation" class="form-control">
@@ -156,6 +166,86 @@ $escape = static function (string $text): string {
                 </div>
             </section>
         <?php } ?>
+    </div>
+    <?php } ?>
+    </div>
+
+    <section id="krakenPanelTax" class="tab-pane" role="tabpanel"
+             data-loading="{{Lecture du registre et recherche des cours historiques…}}"
+             data-as-of="{{Bilan calculé au}}"
+             data-error="{{Impossible de calculer le bilan fiscal Kraken.}}"
+             data-provisional="{{Provisoire}}"
+             data-unavailable="{{Indisponible}}"
+             data-no-sales="{{Aucune cession repérée}}"
+             data-incomplete="{{Données incomplètes}}"
+             data-unconfirmed="{{Périmètre du foyer non confirmé}}"
+             data-exempt="{{Exonération : détail des cessions au 2086}}"
+             data-profit="{{Plus-value : 2086 → 3AN}}"
+             data-loss="{{Moins-value : 2086 → 3BN}}"
+             data-zero="{{Solde nul : détail des cessions au 2086}}">
+        <h3>{{Bilan fiscal annuel — particuliers résidents fiscaux français}}</h3>
+        <p class="alert alert-warning">{{Estimation à vérifier, pas une déclaration ni un calcul de l’impôt. Le régime prend en compte tout le portefeuille crypto du foyer fiscal, toutes plateformes et tous wallets confondus. Cet onglet ne lit que le compte Spot Kraken par défaut du portefeuille sélectionné.}}</p>
+        <h4>{{Périodes d’application et sources officielles}}</h4>
+        <ul>
+            <li>{{Depuis le 1er janvier 2019 : régime de l’article 150 VH bis du CGI, issu de la loi de finances du 28 décembre 2018. Il repose sur la valeur du portefeuille global juste avant chaque cession. Les opérations crypto antérieures à 2019 ne sont pas reconstituées par cet outil.}}
+                <a href="https://bofip.impots.gouv.fr/bofip/11968-PGP.html/identifiant%3DBOI-RPPM-PVBMC-30-20-20190902">{{BOFiP — méthode de calcul}}</a></li>
+            <li>{{Depuis le 1er janvier 2023 : distinction entre gestion privée et activité professionnelle ; option pour le barème progressif pour les particuliers. Aucun taux d’imposition n’est appliqué ici.}}
+                <a href="https://www.impots.gouv.fr/particulier/questions/comment-declarer-les-plus-ou-moins-values-sur-cessions-dactifs-numeriques">{{impots.gouv.fr — comment déclarer}}</a></li>
+            <li>{{Pour les cessions à partir du 1er janvier 2026 : version issue de la loi du 25 juin 2026, centrée sur les crypto-actifs relevant de MiCA. Les NFT relèvent de règles distinctes et ne sont pas traités.}}
+                <a href="https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000054335309/2026-06-27">{{Légifrance — article 150 VH bis}}</a></li>
+        </ul>
+        <p>{{Le seuil de 305 € porte sur le total annuel des prix de cession retenus pour le foyer fiscal, pas sur les gains. Si les cessions sont exonérées, leurs prix restent à renseigner.}}
+            <a href="https://www.impots.gouv.fr/formulaire/2086/declaration-des-plus-ou-moins-values-de-cessions-dactifs-numeriques">{{Formulaire 2086 et notice}}</a>.
+            {{Un compte détenu auprès d’une entité étrangère se déclare séparément, même sans vente.}}
+            <a href="https://www.impots.gouv.fr/formulaire/3916/declaration-par-un-resident-dun-compte-letranger-ou-dun-contrat-de-capitalisation-o">{{Formulaire 3916-bis}}</a>.</p>
+        <h4>{{Limites du calcul}}</h4>
+        <ul>
+            <li>{{Sont couverts les achats Spot payés en euros (frais d’achat compris), les ventes Spot contre euros, y compris les opérations instantanées à deux écritures appariées, et les échanges crypto-crypto sans soulte ni frais. Les transferts de crypto, paiements, autres devises, marge, dérivés, Earn et récompenses ne sont pas traités.}}</li>
+            <li>{{Le cours d’exécution valorise l’actif vendu ; pour les autres actifs et la valeur de fin de période, on utilise la dernière transaction publique Kraken en EUR, au plus une minute avant l’instant concerné. Sans paire directe ou sans cours exploitable, aucune valeur n’est inventée.}}</li>
+            <li>{{Une opération non prise en charge ou une valorisation de cession manquante bloque le calcul fiscal de l’année et des suivantes. Les montants repérés dans le registre restent visibles mais peuvent être partiels. L’année en cours est provisoire.}}</li>
+            <li>{{Si Kraken limite les requêtes ou que le registre est trop volumineux pour être lu en entier dans le délai imparti, aucun bilan partiel n’est affiché.}}</li>
+        </ul>
+        <?php if ($wallets === []) { ?>
+            <p class="alert alert-info">{{Aucun portefeuille Kraken actif et accessible.}}</p>
+        <?php } else { ?>
+            <form data-tax-form>
+                <div class="form-inline">
+                    <label for="krakenTaxWallet">{{Portefeuille Kraken}}</label>
+                    <select id="krakenTaxWallet" class="form-control">
+                        <?php foreach ($wallets as $id => $equipment) { ?>
+                            <option value="<?= (int) $id ?>" <?= $wallet !== null && $id === $wallet->getId() ? 'selected' : '' ?>><?= $escape($equipment->getHumanName()) ?></option>
+                        <?php } ?>
+                    </select>
+                    <button class="btn btn-primary" type="submit">{{Calculer le bilan annuel}}</button>
+                </div>
+                <div class="checkbox"><label>
+                    <input type="checkbox" id="krakenTaxExclusive">
+                    {{Pour les années calculées, ce compte couvre tous les avoirs et toutes les opérations crypto du foyer fiscal, y compris les acquisitions antérieures.}}
+                </label></div>
+                <p class="help-block">{{La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Les appels à Kraken sont déclenchés uniquement par le bouton.}}</p>
+            </form>
+            <p data-tax-status role="status"></p>
+            <div data-tax-results hidden>
+                <h4>{{Cessions et estimation fiscale (EUR)}}</h4>
+                <div class="table-responsive"><table class="table table-condensed table-striped">
+                    <thead><tr><th>{{Année}}</th><th>{{Cessions nettes repérées}}</th><th>{{Frais de cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte net}}</th><th>{{Indication déclarative à vérifier}}</th></tr></thead>
+                    <tbody data-tax-years></tbody>
+                </table></div>
+                <h4>{{Suivi du portefeuille Kraken (EUR)}}</h4>
+                <p class="help-block">{{Dépôts et retraits EUR inscrits au registre, hors frais. Leur différence n’est pas le prix d’acquisition fiscal. La valeur concerne les cryptos au 31 décembre ou à la date du calcul.}}</p>
+                <div class="table-responsive"><table class="table table-condensed table-striped">
+                    <thead><tr><th>{{Année}}</th><th>{{Dépôts EUR}}</th><th>{{Retraits EUR}}</th><th>{{Dépôts − retraits}}</th><th>{{Achats repérés, frais EUR inclus}}</th><th>{{Capital fiscal restant}}</th><th>{{Valeur crypto estimée}}</th></tr></thead>
+                    <tbody data-tax-portfolio></tbody>
+                </table></div>
+                <h4>{{Détail des cessions EUR repérées}}</h4>
+                <table class="table" hidden data-tax-detail-template>
+                    <thead><tr><th>{{Date (Paris)}}</th><th>{{Actif}}</th><th>{{Prix brut}}</th><th>{{Frais}}</th><th>{{Prix net}}</th><th>{{Valeur du portefeuille}}</th><th>{{Capital avant cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte}}</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+                <div data-tax-details></div>
+            </div>
+        <?php } ?>
+    </section>
     </div>
 </div>
 <?php

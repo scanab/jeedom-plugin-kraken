@@ -6,12 +6,21 @@ try {
     require_once __DIR__ . '/../../../../core/php/core.inc.php';
     include_file('core', 'authentification', 'php');
 
-    if (!isConnect('admin')) {
+    if (!isConnect()) {
         throw new RuntimeException(__('401 - Accès non autorisé', __FILE__), 401);
     }
     ajax::init();
 
     $action = init('action');
+    if ($action === 'getAnnualTaxReport') {
+        if (config::byKey('displayDesktopPanel', 'kraken', 0) == 0) {
+            throw new RuntimeException(__('Le panneau Kraken n’est pas activé.', __FILE__), 401);
+        }
+        ajax::success(kraken::getAnnualTaxReport(init('walletId'), init('exclusive') === '1'));
+    }
+    if (!isConnect('admin')) {
+        throw new RuntimeException(__('401 - Accès non autorisé', __FILE__), 401);
+    }
     if ($action === 'getQuoteCurrencies') {
         $symbols = kraken::getQuoteCurrencies(init('walletId'));
     } elseif ($action === 'getMarketCurrencies') {

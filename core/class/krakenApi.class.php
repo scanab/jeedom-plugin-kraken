@@ -11,6 +11,7 @@ final class Api
 {
     private const BALANCE_PATH = '/0/private/Balance';
     private const WEBSOCKET_TOKEN_PATH = '/0/private/GetWebSocketsToken';
+    private const LEDGER_PATH = '/0/private/Ledgers';
     public const INVALID_CREDENTIALS = 401;
 
     public static function decodeSecret(string $apiKey, string $apiSecret): string
@@ -78,6 +79,82 @@ final class Api
     {
         $digest = hash('sha256', $nonce . $body, true);
         return base64_encode(hash_hmac('sha512', $path . $digest, $secret, true));
+    }
+
+    /** @return array{array<string, stdClass>, ?string} */
+    public static function getLedgerPage(string $apiKey, string $apiSecret, string $nonce, ?string $cursor): array
+    {
+        $body = '{"nonce":' . $nonce . ',"with_cursor":true'
+            . ($cursor === null ? '' : ',"cursor":' . json_encode($cursor, JSON_THROW_ON_ERROR)) . '}';
+        $result = self::request(self::LEDGER_PATH, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT => 5,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'API-Key: ' . $apiKey,
+                'API-Sign: ' . self::sign(self::LEDGER_PATH, $nonce, $body, self::decodeSecret($apiKey, $apiSecret)),
+            ],
+        ], __('Activez « Interroger les écritures du registre » (Query ledger entries) sur la clé Kraken.', __FILE__))->result ?? null;
+        $next = $result->cursor->next ?? null;
+        if (!(($result->ledger ?? null) instanceof stdClass)
+            || (isset($result->cursor) && !($result->cursor instanceof stdClass))
+            || ($next !== null && (!is_string($next) || $next === ''))) {
+            throw new RuntimeException(__('Page du registre Kraken invalide.', __FILE__));
+        }
+        return [(array) $result->ledger, $next];
+    }
+
+    public static function getEuroPairs(): array
+    {
+        $result = self::request('/0/public/AssetPairs', [CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 4])->result ?? null;
+        if (!$result instanceof stdClass) {
+            throw new RuntimeException(__('La liste des marchés Kraken est invalide.', __FILE__));
+        }
+        $pairs = [];
+        foreach ($result as $pair => $data) {
+            if (($data->aclass_base ?? null) === 'currency' && in_array($data->quote ?? null, ['EUR', 'ZEUR'], true)
+                && is_string($data->base ?? null)) {
+                $pairs[$data->base] = $pair;
+                $aliases = explode('/', (string) ($data->wsname ?? ''), 2);
+                if (count($aliases) === 2) {
+                    $pairs[$aliases[0]] = $pair;
+                    if ($aliases[0] === 'XBT') {
+                        $pairs['BTC'] = $pair;
+                    }
+                }
+            }
+        }
+        return $pairs;
+    }
+
+    public static function getEuroRateAt(string $pair, float $time): ?float
+    {
+        $since = (int) floor($time - 60) . '000000000';
+        $result = self::request('/0/public/Trades?' . http_build_query([
+            'pair' => $pair, 'since' => $since, 'count' => 1000,
+        ]), [CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 4])->result ?? null;
+        $trades = $result->{$pair} ?? null;
+        if (!is_array($trades)) {
+            throw new RuntimeException(__('Les transactions publiques Kraken sont invalides.', __FILE__));
+        }
+        $rate = null;
+        $lastTime = 0.0;
+        foreach ($trades as $trade) {
+            if (!is_array($trade) || !is_numeric($trade[2] ?? null) || !is_finite((float) $trade[2]) || !is_numeric($trade[0] ?? null)
+                || !is_finite((float) $trade[0]) || (float) $trade[0] <= 0 || (float) $trade[2] < $lastTime) {
+                throw new RuntimeException(__('Un cours historique Kraken est invalide.', __FILE__));
+            }
+            $lastTime = (float) $trade[2];
+            if ($lastTime > $time) {
+                return $rate;
+            }
+            if ($lastTime >= $time - 60) {
+                $rate = (float) $trade[0];
+            }
+        }
+        return count($trades) < 1000 ? $rate : null;
     }
 
     /** @return array<string, float> Dernier cours par paire, avec les symboles publics Kraken. */
@@ -174,6 +251,9 @@ final class Api
             }
             if (in_array('EAPI:Invalid nonce', $data->error, true)) {
                 throw new RuntimeException(__('Nonce refusé par Kraken. Vérifiez l’horloge de Jeedom et utilisez une clé dédiée.', __FILE__));
+            }
+            if (in_array('EAPI:Rate limit exceeded', $data->error, true)) {
+                throw new RuntimeException(__('La limite de requêtes Kraken est atteinte. Attendez avant de relancer le calcul ou l’actualisation.', __FILE__));
             }
             if (in_array('EGeneral:Temporary lockout', $data->error, true)) {
                 throw new RuntimeException(__('Kraken a temporairement bloqué les requêtes API depuis cette adresse IP.', __FILE__));

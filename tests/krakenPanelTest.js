@@ -22,7 +22,7 @@ function render(stacked, count = 2) {
   const panel = {
     isConnected: true,
     dataset: { loading: 'loading', noData: 'no data', error: 'error' },
-    querySelector: () => ({ addEventListener() {} }),
+    querySelector: selector => selector === '#krakenPanelTax' ? null : { addEventListener() {} },
     querySelectorAll: () => [section]
   }
   vm.runInNewContext(script, {
@@ -93,4 +93,62 @@ test('total and balance histories remain single line charts', async () => {
   assert.equal(charts[0].chart.type, 'line')
   assert.equal(charts[0].legend.enabled, false)
   assert.equal(charts[0].series.length, 1)
+})
+
+test('fiscal estimates load only on demand and a change of wallet invalidates the displayed report', async () => {
+  const callbacks = {}
+  const requests = []
+  const rows = () => ({
+    values: [],
+    replaceChildren() { this.values = [] },
+    insertRow() {
+      const cells = []
+      this.values.push(cells)
+      return { insertCell: () => { const cell = {}; cells.push(cell); return cell } }
+    }
+  })
+  const button = {}
+  const elements = {
+    '[data-tax-form]': { addEventListener: (event, callback) => { callbacks[event] = callback }, querySelector: () => button },
+    '#krakenTaxWallet': { value: '5' },
+    '#krakenTaxExclusive': { checked: false },
+    '[data-tax-status]': {},
+    '[data-tax-results]': { hidden: true },
+    '[data-tax-years]': rows(),
+    '[data-tax-portfolio]': rows(),
+    '[data-tax-details]': { replaceChildren() {} }
+  }
+  const tax = {
+    dataset: { loading: 'loading', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
+    querySelector: selector => elements[selector]
+  }
+  const panel = {
+    isConnected: true,
+    querySelector: selector => selector === '#krakenPanelTax' ? tax : null,
+    querySelectorAll: () => []
+  }
+  vm.runInNewContext(script, {
+    document: { getElementById: () => panel },
+    jeedomUI: { setHistoryModalHandler() {} },
+    URLSearchParams,
+    fetch: async (_url, { body }) => {
+      requests.push(Object.fromEntries(body))
+      return {
+        ok: true,
+        json: async () => ({ state: 'ok', result: { asOf: '12/12/2026 12:00:00', years: [
+          { year: 2026, provisional: true, proceeds: 200, fees: 0, recovered: null, gain: null, status: 'unconfirmed',
+            deposits: 500, withdrawals: 300, purchases: 400, basis: null, value: 500, sales: [] }
+        ] } })
+      }
+    }
+  })
+  assert.equal(requests.length, 0)
+  await callbacks.submit({ preventDefault() {} })
+  assert.deepEqual(requests, [{ action: 'getAnnualTaxReport', walletId: '5', exclusive: '0' }])
+  const row = elements['[data-tax-years]'].values[0].map(cell => cell.textContent)
+  assert.equal(row[0], '2026 (provisional)')
+  assert.deepEqual(row.slice(-3), ['unavailable', 'unavailable', 'unconfirmed'])
+  assert.equal(elements['[data-tax-results]'].hidden, false)
+  callbacks.change()
+  assert.equal(elements['[data-tax-results]'].hidden, true)
 })

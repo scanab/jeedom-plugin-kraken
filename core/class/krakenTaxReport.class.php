@@ -1,0 +1,210 @@
+<?php
+
+namespace Jeedom\Kraken;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use RuntimeException;
+use stdClass;
+
+final class TaxReport
+{
+    private const FIRST_YEAR = 2019;
+    private const OTHER_FIAT = ['AED', 'ARS', 'AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'GBP', 'HKD', 'INR',
+        'JPY', 'KRW', 'MXN', 'NZD', 'PLN', 'SGD', 'TRY', 'USD', 'ZAR'];
+
+    /** @param callable(string, float): ?float $quote */
+    public static function summarize(array $ledger, DateTimeImmutable $asOf, bool $exclusive, callable $quote): array
+    {
+        $paris = new DateTimeZone('Europe/Paris');
+        $asOf = $asOf->setTimezone($paris);
+        $cutoff = (float) $asOf->format('U.u');
+        $currentYear = (int) $asOf->format('Y');
+        $firstYear = $currentYear;
+        $groups = [];
+        foreach (array_reverse($ledger) as $entry) {
+            $entry = self::validate($entry);
+            if ($entry->time > $cutoff) {
+                continue;
+            }
+            $exchange = in_array($entry->type, ['trade', 'spend', 'receive'], true);
+            if ($exchange) {
+                $groups['trade:' . $entry->refid][] = $entry;
+            } else {
+                $groups[] = [$entry];
+            }
+        }
+        uasort($groups, static function (array $a, array $b): int { return $a[0]->time <=> $b[0]->time; });
+        $byYear = [];
+        foreach ($groups as $group) {
+            $date = (new DateTimeImmutable('@' . (int) $group[0]->time))->setTimezone($paris);
+            $year = (int) $date->format('Y');
+            $firstYear = min($firstYear, max(self::FIRST_YEAR, $year));
+            $byYear[$year < self::FIRST_YEAR ? self::FIRST_YEAR - 1 : $year][] = [$date, $group];
+        }
+
+        $balances = [];
+        $basis = 0.0;
+        $historyProblem = null;
+        $valuationProblem = null;
+        $snapshots = [];
+        $rows = [];
+        foreach (range(self::FIRST_YEAR - 1, $currentYear) as $year) {
+            $row = ['year' => $year, 'provisional' => $year === $currentYear, 'deposits' => 0.0, 'withdrawals' => 0.0,
+                'purchases' => 0.0, 'proceeds' => 0.0, 'fees' => 0.0, 'sales' => [], 'gain' => null, 'recovered' => null,
+                'basis' => null, 'value' => null, 'status' => 'noSales', 'reason' => null];
+            $recovered = $gain = 0.0;
+            foreach ($byYear[$year] ?? [] as [$date, $group]) {
+                $time = (float) $group[0]->time;
+                $after = $balances;
+                foreach ($group as $entry) {
+                    $before = ($after[$entry->asset] ?? 0.0) + $entry->amount - $entry->fee;
+                    if ($entry->balance < 0 || abs($before - $entry->balance) > max(1e-10, abs($entry->balance) * 1e-14)) {
+                        $historyProblem = $historyProblem ?? __('Soldes du registre non réconciliés', __FILE__) . ' (' . $entry->asset . ', ' . $date->format('d/m/Y') . ')';
+                    }
+                    $after[$entry->asset] = $entry->balance;
+                }
+
+                $first = $group[0];
+                if (count($group) === 1 && self::isEuro($first) && in_array($first->type, ['deposit', 'withdrawal'], true)) {
+                    if ($first->type === 'deposit' && $first->amount > 0) {
+                        $row['deposits'] += $first->amount;
+                    } elseif ($first->type === 'withdrawal' && $first->amount < 0) {
+                        $row['withdrawals'] -= $first->amount;
+                    } else {
+                        $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
+                    }
+                } elseif (($exchange = self::exchange($group)) !== null) {
+                    [$out, $in] = $exchange;
+                    if ($year < self::FIRST_YEAR) {
+                        $historyProblem = $historyProblem ?? __('Opérations crypto antérieures au 01/01/2019', __FILE__);
+                    } elseif (self::isEuro($out)) {
+                        $cost = -$out->amount + $out->fee;
+                        $row['purchases'] += $cost;
+                        $basis += $cost;
+                    } elseif (self::isEuro($in)) {
+                        $price = $in->amount / -$out->amount;
+                        $fee = $in->fee + $out->fee * $price;
+                        $row['proceeds'] += $in->amount - $fee;
+                        $row['fees'] += $fee;
+                        $sale = ['date' => $date->format('d/m/Y H:i:s'), 'asset' => $out->asset, 'gross' => $in->amount,
+                            'fee' => $fee, 'net' => $in->amount - $fee, 'portfolio' => null, 'basis' => null,
+                            'recovered' => null, 'gain' => null];
+                        if ($exclusive && $historyProblem === null && $valuationProblem === null) {
+                            $value = self::portfolioValue($balances, $time, $quote, [$out->asset => $price]);
+                            if ($value === null || $value < $in->amount - 1e-8 || $value <= 0 || $fee > $in->amount) {
+                                $valuationProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
+                            } else {
+                                $sale['portfolio'] = $value;
+                                $sale['basis'] = $basis;
+                                // Le ratio sur le portefeuille utilise le prix avant frais.
+                                $sale['recovered'] = $basis * min(1.0, $in->amount / $value);
+                                $sale['gain'] = $sale['net'] - $sale['recovered'];
+                                $basis -= $sale['recovered'];
+                                $recovered += $sale['recovered'];
+                                $gain += $sale['gain'];
+                            }
+                        }
+                        $row['sales'][] = $sale;
+                    }
+                } else {
+                    $historyProblem = $historyProblem ?? __('Opération non prise en charge', __FILE__) . ' (' . $first->type . ', ' . $date->format('d/m/Y') . ')';
+                }
+                $balances = $after;
+            }
+            if ($year < $firstYear) {
+                continue;
+            }
+            $row['reason'] = $historyProblem ?? $valuationProblem;
+            if ($row['reason'] !== null) {
+                $row['status'] = 'incomplete';
+            } elseif (!$exclusive) {
+                $row['status'] = 'unconfirmed';
+            } else {
+                $row['basis'] = $basis;
+                $row['gain'] = $gain;
+                $row['recovered'] = $recovered;
+                if ($row['sales'] !== []) {
+                    $row['status'] = round($row['proceeds'], 8) <= 305 ? 'exempt'
+                        : (round($gain, 2) > 0 ? 'profit' : (round($gain, 2) < 0 ? 'loss' : 'zero'));
+                }
+            }
+            if ($historyProblem === null) {
+                $snapshots[$year] = $balances;
+            }
+            $rows[$year] = $row;
+        }
+
+        // Priorité aux cours nécessaires aux cessions ; la valeur au 31/12 est indicative.
+        foreach (array_reverse($snapshots, true) as $year => $snapshot) {
+            $time = $year === $currentYear ? $cutoff
+                : (float) (new DateTimeImmutable(($year + 1) . '-01-01', $paris))->getTimestamp() - 0.000001;
+            $rows[$year]['value'] = self::portfolioValue($snapshot, $time, $quote);
+        }
+        return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true))];
+    }
+
+    private static function validate($entry): stdClass
+    {
+        if (!$entry instanceof stdClass || !is_string($entry->refid ?? null) || $entry->refid === ''
+            || !is_numeric($entry->time ?? null) || !is_finite((float) $entry->time) || $entry->time < 0
+            || !is_string($entry->type ?? null) || !is_string($entry->subtype ?? null) || !is_string($entry->aclass ?? null)
+            || !is_string($entry->asset ?? null) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/', $entry->asset)) {
+            throw new RuntimeException(__('Une écriture du registre Kraken est invalide.', __FILE__));
+        }
+        $normalized = clone $entry;
+        foreach (['amount', 'fee', 'balance'] as $field) {
+            if (!is_string($entry->$field ?? null) || !preg_match('/\A-?[0-9]+(?:\.[0-9]+)?\z/', $entry->$field)
+                || !is_finite((float) $entry->$field)) {
+                throw new RuntimeException(__('Un montant du registre Kraken est invalide.', __FILE__));
+            }
+            $normalized->$field = (float) $entry->$field;
+        }
+        return $normalized;
+    }
+
+    private static function isEuro(stdClass $entry): bool
+    {
+        return $entry->aclass === 'currency' && in_array($entry->asset, ['ZEUR', 'EUR'], true);
+    }
+
+    private static function exchange(array $group): ?array
+    {
+        if (count($group) !== 2) {
+            return null;
+        }
+        [$out, $in] = $group[0]->amount < 0 ? $group : array_reverse($group);
+        if ($out->asset === $in->asset || (self::isEuro($out) && self::isEuro($in))
+            || $out->amount >= 0 || $in->amount <= 0 || $out->fee < 0 || $in->fee < 0
+            || !in_array([$out->type, $in->type], [['trade', 'trade'], ['spend', 'receive']], true)) {
+            return null;
+        }
+        foreach ([$out, $in] as $entry) {
+            if ($entry->aclass !== 'currency' || !in_array($entry->subtype, ['', 'spot'], true)
+                || (!self::isEuro($entry) && in_array(ltrim($entry->asset, 'Z'), self::OTHER_FIAT, true))) {
+                return null;
+            }
+        }
+        if ((self::isEuro($out) && $in->fee > 0)
+            || (!self::isEuro($out) && !self::isEuro($in) && ($out->fee > 0 || $in->fee > 0))) {
+            return null;
+        }
+        return [$out, $in];
+    }
+
+    private static function portfolioValue(array $balances, float $time, callable $quote, array $executionRates = []): ?float
+    {
+        $value = 0.0;
+        foreach ($balances as $asset => $balance) {
+            if ($balance <= 0 || in_array($asset, ['EUR', 'ZEUR'], true)) {
+                continue;
+            }
+            $rate = $executionRates[$asset] ?? $quote((string) $asset, $time);
+            if ($rate === null || !is_finite($rate) || $rate <= 0) {
+                return null;
+            }
+            $value += $balance * $rate;
+        }
+        return is_finite($value) ? $value : null;
+    }
+}
