@@ -1,27 +1,198 @@
 <?php
 
 use Jeedom\Kraken\Api;
+use Jeedom\Kraken\Market;
 
 require_once __DIR__ . '/krakenApi.class.php';
+require_once __DIR__ . '/krakenMarket.class.php';
 
 class kraken extends eqLogic
 {
-    private const BALANCE_PREFIX = 'balance:';
-    private const CREDENTIALS = 'walletCredentials';
+    public const BALANCE_PREFIX = 'balance:';
+    public const VALUE_PREFIX = 'valuation:';
+    public const ALLOCATION_PREFIX = 'allocation:';
+    public const PRICE_PREFIX = 'price:';
+    public const VALUATION_TOTAL = 'valuation_total';
 
-    public static function cron5()
+    private const CREDENTIALS = 'walletCredentials';
+    private const DEFAULT_REFRESH_SCHEDULE = '* * * * *';
+
+    public static function cron(): void
     {
-        foreach (self::byType('kraken', true) as $wallet) {
-            $credentials = $wallet->getConfiguration(self::CREDENTIALS);
-            if ($credentials === '' || (is_string($credentials)
-                && $wallet->getStatus('krakenRejectedCredentials') === hash('sha256', $credentials))) {
+        $now = new DateTimeImmutable();
+        $snapshots = [];
+        foreach (self::byType('kraken', true) as $equipment) {
+            try {
+                if (!$equipment->isRefreshDue($now)) {
+                    continue;
+                }
+                if ($equipment->isPriceTracker()) {
+                    $equipment->refreshPrices();
+                    continue;
+                }
+                $valuation = $equipment->isAllocation() ? $equipment->getSourceValuation() : $equipment;
+                $isValuation = $valuation->isValuation();
+                $source = $isValuation ? $valuation->getSourceWallet() : $valuation;
+                $credentials = $source->getConfiguration(self::CREDENTIALS);
+                if ($credentials === '' || (is_string($credentials)
+                    && $source->getStatus('krakenRejectedCredentials') === hash('sha256', $credentials))) {
+                    continue;
+                }
+                if (!$isValuation) {
+                    $equipment->refreshWallet();
+                    continue;
+                }
+                $id = $source->getId();
+                if (!isset($snapshots[$id])) {
+                    try {
+                        $snapshots[$id] = $source->refreshWallet(true);
+                    } catch (Exception $e) {
+                        $snapshots[$id] = $e;
+                    }
+                }
+                if ($snapshots[$id] instanceof Exception) {
+                    throw $snapshots[$id];
+                }
+                if ($equipment->isAllocation()) {
+                    $equipment->refreshAllocation($snapshots[$id]);
+                } else {
+                    $equipment->refreshValuation($snapshots[$id]);
+                }
+            } catch (krakenRefreshDeferred $e) {
+                continue;
+            } catch (Exception $e) {
+                log::add('kraken', 'error', $equipment->getHumanName() . ' : ' . $e->getMessage());
+            }
+        }
+    }
+
+    public function isValuation(): bool
+    {
+        return $this->getConfiguration('equipmentType') === 'valuation';
+    }
+
+    public function isAllocation(): bool
+    {
+        return $this->getConfiguration('equipmentType') === 'allocation';
+    }
+
+    public function isPriceTracker(): bool
+    {
+        return $this->getConfiguration('equipmentType') === 'prices';
+    }
+
+    public function isWallet(): bool
+    {
+        return $this->getConfiguration('equipmentType') === 'wallet'
+            || ($this->getConfiguration('equipmentType') === '' && $this->getConfiguration(self::CREDENTIALS) !== '');
+    }
+
+    private function hasAllocationPie(): bool
+    {
+        return $this->isAllocation() && $this->getDisplay('allocationPie') == 1;
+    }
+
+    public function toHtml($_version = 'dashboard')
+    {
+        if (!$this->hasAllocationPie()) {
+            return parent::toHtml($_version);
+        }
+        $replace = $this->preToHtml($_version);
+        if (!is_array($replace)) {
+            return $replace;
+        }
+
+        $_version = jeedom::versionAlias($_version);
+        $replace['#calledFrom#'] = 'eqLogic';
+        $replace['#eqLogic_class#'] = 'eqLogic_layout_default';
+        $replace['#class#'] = trim(($replace['#class#'] ?? '') . ' kraken-allocation-widget');
+        $replace['#cmd#'] = $this->renderAllocationPie(
+            '.eqLogic[data-eqLogic_uid="' . $replace['#uid#'] . '"] .kraken-allocation-chart',
+            $_version
+        );
+        return $this->postToHtml($_version, template_replace($replace, getTemplate('core', $_version, 'eqLogic')));
+    }
+
+    public function renderAllocationPie(string $selector, string $version = 'dashboard'): string
+    {
+        $points = [];
+        foreach ($this->getCmd('info') as $cmd) {
+            $logicalId = $cmd->getLogicalId();
+            if (strpos($logicalId, self::ALLOCATION_PREFIX) !== 0) {
                 continue;
             }
-            try {
-                $wallet->refresh();
-            } catch (Exception $e) {
-                log::add('kraken', 'error', $wallet->getHumanName() . ' : ' . $e->getMessage());
+            $value = $cmd->getCache('value');
+            if (!is_numeric($value)) {
+                continue;
             }
+            $share = (float) $value;
+            if (!($share > 0.0 && $share <= 100.0)) {
+                continue;
+            }
+            $visible = (bool) $cmd->getIsVisible();
+            $point = [
+                'name' => substr($logicalId, strlen(self::ALLOCATION_PREFIX)),
+                'y' => $share,
+                'showInLegend' => $visible,
+            ];
+            if (!$visible) {
+                $point['color'] = 'rgba(127,127,127,0.35)';
+            } elseif ($cmd->getIsHistorized() == 1) {
+                $point['historyCmdId'] = (int) $cmd->getId();
+            }
+            $points[] = $point;
+        }
+        if ($points === []) {
+            return '<p class="kraken-allocation-pie">' . __('Aucune part positive à afficher.', __FILE__) . '</p>';
+        }
+
+        usort($points, static function (array $left, array $right): int {
+            return $right['y'] <=> $left['y'];
+        });
+
+        $template = getTemplate('core', 'dashboard', 'allocationPie', 'kraken');
+        if ($template === '') {
+            throw new RuntimeException(__('Template du graphique de répartition introuvable.', __FILE__));
+        }
+
+        return template_replace([
+            '#chartLabel#' => htmlspecialchars(__('Répartition des actifs du portefeuille.', __FILE__), ENT_QUOTES, 'UTF-8'),
+            '#chartConfig#' => json_encode([
+                'selector' => $selector,
+                'points' => $points,
+                'seriesName' => __('Répartition', __FILE__),
+                'mobile' => $version === 'mobile',
+                'historyTitle' => __('Historique', __FILE__),
+                'unavailableMessage' => __('Graphique indisponible : Highcharts est introuvable.', __FILE__),
+            ], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT),
+        ], $template);
+    }
+
+    private function isRefreshDue(DateTimeImmutable $now): bool
+    {
+        [$cron, $year] = $this->getRefreshSchedule();
+        return ($year === '*' || $year === $now->format('Y')) && $cron->isDue($now);
+    }
+
+    /** @return array{Cron\CronExpression, string} */
+    private function getRefreshSchedule(): array
+    {
+        $schedule = $this->getConfiguration('autorefresh');
+        $error = __('Expression cron d’auto-actualisation invalide.', __FILE__);
+        if (!is_string($schedule)) {
+            throw new RuntimeException($error);
+        }
+        $schedule = trim($schedule);
+        $fields = preg_split('/\s+/', $schedule === '' ? self::DEFAULT_REFRESH_SCHEDULE : $schedule);
+        // L’assistant Jeedom ajoute l’année pour une exécution ponctuelle.
+        $year = $fields[5] ?? '*';
+        if (count($fields) < 5 || count($fields) > 6 || !preg_match('/\A(?:\*|[0-9]{4})\z/', $year)) {
+            throw new RuntimeException($error);
+        }
+        try {
+            return [new Cron\CronExpression(implode(' ', array_slice($fields, 0, 5)), new Cron\FieldFactory()), $year];
+        } catch (InvalidArgumentException $e) {
+            throw new RuntimeException($error, 0, $e);
         }
     }
 
@@ -32,6 +203,40 @@ class kraken extends eqLogic
         // Ne jamais conserver les champs de saisie : Jeedom sérialise la configuration de l’équipement.
         $this->setConfiguration('newApiKey', null);
         $this->setConfiguration('newApiSecret', null);
+        $this->getRefreshSchedule();
+
+        if ($this->getConfiguration('equipmentType') === '' && $this->isWallet()) {
+            $this->setConfiguration('equipmentType', 'wallet');
+        }
+        if (!in_array($this->getConfiguration('equipmentType'), ['wallet', 'valuation', 'allocation', 'prices'], true)) {
+            throw new RuntimeException(__('Sélectionnez un type d’équipement Kraken.', __FILE__));
+        }
+        if ($this->isPriceTracker()) {
+            if ($this->getConfiguration(self::CREDENTIALS) !== ''
+                || $this->getConfiguration('walletId') !== '' || $this->getConfiguration('valuationId') !== '') {
+                throw new RuntimeException(__('Créez un équipement distinct pour le suivi des cours.', __FILE__));
+            }
+            $this->getPriceCurrency();
+            return;
+        }
+        if ($this->getConfiguration('priceCurrency') !== '') {
+            throw new RuntimeException(__('Le type de cet équipement Kraken ne peut pas être modifié.', __FILE__));
+        }
+        if ($this->isValuation() || $this->isAllocation()) {
+            if ($this->getConfiguration(self::CREDENTIALS) !== '') {
+                throw new RuntimeException(__('Créez un équipement distinct pour la valorisation de ce portefeuille.', __FILE__));
+            }
+            if ($this->isAllocation()) {
+                $this->getSourceValuation();
+            } else {
+                $this->getSourceWallet();
+                $this->getValuationCurrency();
+            }
+            return;
+        }
+        if ($this->getConfiguration('walletId') !== '' || $this->getConfiguration('valuationId') !== '') {
+            throw new RuntimeException(__('Le type de cet équipement Kraken ne peut pas être modifié.', __FILE__));
+        }
         if (!is_string($apiKey) || !is_string($apiSecret)) {
             throw new RuntimeException(__('Identifiants Kraken invalides.', __FILE__));
         }
@@ -53,6 +258,74 @@ class kraken extends eqLogic
     {
         $this->ensureCommand('refresh', __('Actualiser', __FILE__), 'action', 'other');
         $this->ensureCommand('last_refresh', __('Dernière actualisation réussie', __FILE__), 'info', 'string');
+        if ($this->isValuation()) {
+            $this->ensureCommand('unpriced_assets', __('Actifs sans cours', __FILE__), 'info', 'string');
+        }
+    }
+
+    public function postAjax(): void
+    {
+        $hasAssetValues = $this->isValuation() || $this->isAllocation();
+        $refreshed = false;
+        if ($this->getIsEnable() && ($hasAssetValues || $this->isPriceTracker() || $this->getConfiguration(self::CREDENTIALS) !== '')) {
+            try {
+                $this->refresh();
+                $refreshed = true;
+            } catch (RuntimeException $e) {
+                $message = __('Équipement sauvegardé, mais l’actualisation a échoué :', __FILE__) . ' ' . $e->getMessage();
+                if (!($e instanceof krakenRefreshDeferred)) {
+                    log::add('kraken', 'error', $this->getHumanName() . ' : ' . $message);
+                }
+                throw new RuntimeException($message, 0, $e);
+            }
+        }
+        if ($hasAssetValues && !$refreshed) {
+            $this->sortAssetCommandsIfEnabled($this->isValuation() ? self::VALUE_PREFIX : self::ALLOCATION_PREFIX);
+        }
+    }
+
+    private function sortAssetCommandsIfEnabled(string $prefix): void
+    {
+        if ($this->getConfiguration('sortAssetCommandsAtSave') == 1) {
+            $this->sortAssetCommands($prefix);
+        }
+    }
+
+    private function sortAssetCommands(string $prefix): void
+    {
+        $commands = [];
+        $values = [];
+        $lastRefresh = null;
+        foreach ($this->getCmd() as $cmd) {
+            $logicalId = $cmd->getLogicalId();
+            if ($logicalId === 'last_refresh') {
+                $lastRefresh = $cmd;
+                continue;
+            }
+            if ($cmd->getType() === 'info' && $cmd->getSubType() === 'numeric' && strpos($logicalId, $prefix) === 0) {
+                $value = $cmd->getCache('value');
+                $values[count($commands)] = is_numeric($value) ? (float) $value : -INF;
+            }
+            $commands[] = $cmd;
+        }
+        $slots = array_keys($values);
+        $sortedSlots = $slots;
+        usort($sortedSlots, static function (int $left, int $right) use ($values): int {
+            return ($values[$right] <=> $values[$left]) ?: ($left <=> $right);
+        });
+        $sorted = $commands;
+        foreach ($slots as $index => $slot) {
+            $sorted[$slot] = $commands[$sortedSlots[$index]];
+        }
+        if ($lastRefresh !== null) {
+            $sorted[] = $lastRefresh;
+        }
+        foreach ($sorted as $order => $cmd) {
+            if ((int) $cmd->getOrder() !== $order) {
+                $cmd->setOrder($order);
+                $cmd->save();
+            }
+        }
     }
 
     public function refresh(): void
@@ -60,6 +333,134 @@ class kraken extends eqLogic
         if (!$this->getIsEnable()) {
             throw new RuntimeException(__('Activez l’équipement avant de l’actualiser.', __FILE__));
         }
+        if ($this->isPriceTracker()) {
+            $this->refreshPrices();
+        } elseif ($this->isAllocation()) {
+            $this->refreshAllocation($this->getSourceValuation()->getSourceWallet()->refreshWallet(true));
+        } elseif ($this->isValuation()) {
+            $this->getValuationCurrency();
+            $source = $this->getSourceWallet();
+            $source->refreshWallet();
+            $this->refreshValuation($source->refreshWallet(true));
+        } elseif ($this->isWallet()) {
+            $this->refreshWallet();
+        } else {
+            throw new RuntimeException(__('Sélectionnez un type d’équipement Kraken.', __FILE__));
+        }
+    }
+
+    private function getSourceValuation(): self
+    {
+        $id = $this->getConfiguration('valuationId');
+        $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
+        if (!$source instanceof self || !$source->isValuation() || $source->getId() == $this->getId() || !$source->getIsEnable()) {
+            throw new krakenRefreshDeferred(__('Sélectionnez un équipement de valorisation source actif.', __FILE__));
+        }
+        return $source;
+    }
+
+    private function refreshAllocation(array $balances): void
+    {
+        $source = $this->getSourceValuation();
+        [$values, $unpriced] = Market::valueHoldings($balances, $source->getValuationCurrency());
+        if ($unpriced !== []) {
+            throw new RuntimeException(__('Répartition non actualisée : certains actifs sont sans cours.', __FILE__));
+        }
+        $total = array_sum($values);
+        if (!is_finite($total) || $total < 0) {
+            throw new RuntimeException(__('Total invalide pour la répartition.', __FILE__));
+        }
+        $percentages = [];
+        foreach ($values as $asset => $value) {
+            $percentages[$asset] = $total > 0 ? ($value / $total) * 100 : 0.0;
+        }
+        $changed = $this->updateAssetCommands(self::ALLOCATION_PREFIX, __('Part', __FILE__), $percentages, '%');
+        $this->updateRefreshDate();
+        $this->sortAssetCommandsIfEnabled(self::ALLOCATION_PREFIX);
+        if ($changed && $this->hasAllocationPie()) {
+            $this->refreshWidget();
+        }
+    }
+
+    private function getSourceWallet(): self
+    {
+        return self::findSourceWallet($this->getConfiguration('walletId'), $this->getId());
+    }
+
+    private static function findSourceWallet($id, $excludedId = null): self
+    {
+        $source = filter_var($id, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false ? self::byId($id) : null;
+        if (!$source instanceof self || !$source->isWallet() || ($excludedId !== null && $source->getId() == $excludedId)) {
+            throw new krakenRefreshDeferred(__('Sélectionnez un portefeuille Kraken source, différent de cet équipement.', __FILE__));
+        }
+        if (!$source->getIsEnable()) {
+            throw new krakenRefreshDeferred(__('Le portefeuille Kraken source doit être activé.', __FILE__));
+        }
+        if ($source->getConfiguration(self::CREDENTIALS) === '') {
+            throw new RuntimeException(__('Renseignez les identifiants API du portefeuille Kraken source.', __FILE__));
+        }
+        return $source;
+    }
+
+    public static function getQuoteCurrencies($walletId): array
+    {
+        return Market::quoteCurrencies(self::findSourceWallet($walletId)->refreshWallet(true));
+    }
+
+    public static function getMarketCurrencies($currency): array
+    {
+        $symbols = $currency === '' ? Market::marketCurrencies()
+            : array_map('strval', array_keys(Market::marketPrices(self::requireCurrency($currency))));
+        sort($symbols, SORT_STRING);
+        return $symbols;
+    }
+
+    public function getPriceCurrency(): string
+    {
+        return self::requireCurrency($this->getConfiguration('priceCurrency'));
+    }
+
+    private function getValuationCurrency(): string
+    {
+        return self::requireCurrency($this->getConfiguration('quoteCurrency'));
+    }
+
+    private static function requireCurrency($currency): string
+    {
+        if (!is_string($currency) || !preg_match('/\A[A-Za-z0-9._-]{1,32}\z/', $currency)) {
+            throw new RuntimeException(__('Sélectionnez une unité de valorisation valide.', __FILE__));
+        }
+        return $currency;
+    }
+
+    private function refreshPrices(): void
+    {
+        $commands = array_filter($this->getCmd('info'), static function (krakenCmd $cmd): bool {
+            return strpos((string) $cmd->getLogicalId(), self::PRICE_PREFIX) === 0;
+        });
+        if ($commands === []) {
+            return;
+        }
+
+        $currency = $this->getPriceCurrency();
+        $prices = Market::marketPrices($currency);
+        $missing = [];
+        foreach ($commands as $cmd) {
+            $asset = substr($cmd->getLogicalId(), strlen(self::PRICE_PREFIX));
+            if (!isset($prices[$asset])) {
+                $missing[] = $asset;
+                continue;
+            }
+            $this->updateAssetCommand($cmd, $prices[$asset], $currency);
+        }
+        if ($missing !== []) {
+            throw new RuntimeException(__('Cours Kraken indisponibles pour :', __FILE__) . ' ' . implode(', ', $missing));
+        }
+        $this->updateRefreshDate();
+    }
+
+    private function refreshWallet(bool $snapshotOnly = false): array
+    {
         $encrypted = $this->getConfiguration(self::CREDENTIALS);
         if ($encrypted === '') {
             throw new RuntimeException(__('Renseignez la clé API et le secret dans l’équipement Kraken.', __FILE__));
@@ -76,57 +477,102 @@ class kraken extends eqLogic
             throw new RuntimeException(__('Impossible d’ouvrir le fichier de nonce Kraken.', __FILE__));
         }
         try {
-            if (!flock($handle, LOCK_EX | LOCK_NB)) {
-                throw new RuntimeException(__('Une actualisation Kraken est déjà en cours. Réessayez dans quelques secondes.', __FILE__));
+            if (!flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                if ($wouldBlock) {
+                    throw new krakenRefreshDeferred(__('Une actualisation Kraken est déjà en cours. Réessayez dans quelques secondes.', __FILE__));
+                }
+                throw new RuntimeException(__('Impossible de verrouiller le fichier de nonce Kraken.', __FILE__));
             }
             $previous = stream_get_contents($handle);
             if ($previous === false || ($previous !== '' && !preg_match('/\A[0-9]{1,15}\z/', $previous))) {
                 throw new RuntimeException(__('Impossible de lire le dernier nonce Kraken.', __FILE__));
             }
             $nonce = sprintf('%.0f', max(floor(microtime(true) * 1000), (float) $previous + 1));
-            if (!rewind($handle) || fwrite($handle, $nonce) !== strlen($nonce) || !fflush($handle)) {
+            if (!rewind($handle) || !ftruncate($handle, 0)
+                || fwrite($handle, $nonce) !== strlen($nonce) || !fflush($handle)) {
                 throw new RuntimeException(__('Impossible de sauvegarder le nonce Kraken.', __FILE__));
             }
-
             try {
-                $balances = Api::getBalances($credentials[0], $credentials[1], $nonce);
+                $balances = $snapshotOnly
+                    ? Api::getWalletBalances($credentials[0], $credentials[1], $nonce)
+                    : Api::getBalances($credentials[0], $credentials[1], $nonce);
             } catch (RuntimeException $e) {
                 if ($e->getCode() === Api::INVALID_CREDENTIALS) {
                     $this->setStatus('krakenRejectedCredentials', hash('sha256', $encrypted));
                 }
                 throw $e;
             }
-            $this->updateBalances($balances);
+            if (!$snapshotOnly) {
+                $this->updateAssetCommands(self::BALANCE_PREFIX, __('Solde', __FILE__), $balances);
+                $this->updateRefreshDate();
+            }
             $this->setStatus('krakenRejectedCredentials', '');
+            return $balances;
         } finally {
             fclose($handle);
         }
     }
 
-    private function updateBalances(array $balances): void
+    private function refreshValuation(array $balances): void
     {
-        $existingBalances = [];
+        $currency = $this->getValuationCurrency();
+        [$values, $unpriced] = Market::valueHoldings($balances, $currency);
+        $this->updateAssetCommands(self::VALUE_PREFIX, __('Valeur', __FILE__), $values, $currency, $unpriced);
+        $status = $this->ensureCommand('unpriced_assets', __('Actifs sans cours', __FILE__), 'info', 'string');
+        $this->checkAndUpdateCmd($status, $unpriced === [] ? __('Aucun', __FILE__) : implode(', ', array_keys($unpriced)));
+        if ($unpriced === []) {
+            $total = array_sum($values);
+            if (!is_finite($total)) {
+                throw new RuntimeException(__('Le total de la valorisation est hors limites.', __FILE__));
+            }
+            $totalCmd = $this->ensureCommand(self::VALUATION_TOTAL, __('Total', __FILE__), 'info', 'numeric', $currency);
+            $this->updateAssetCommand($totalCmd, $total, $currency);
+        }
+        $this->updateRefreshDate();
+        $this->sortAssetCommandsIfEnabled(self::VALUE_PREFIX);
+    }
+
+    private function updateAssetCommands(string $prefix, string $label, array $values, ?string $currency = null, array $unpriced = []): bool
+    {
+        $existing = [];
         foreach ($this->getCmd('info') as $cmd) {
             $logicalId = $cmd->getLogicalId();
-            if (strpos($logicalId, self::BALANCE_PREFIX) === 0) {
-                $existingBalances[substr($logicalId, strlen(self::BALANCE_PREFIX))] = $cmd;
+            if (strpos($logicalId, $prefix) === 0) {
+                $existing[substr($logicalId, strlen($prefix))] = $cmd;
             }
         }
 
-        foreach ($balances as $asset => $amount) {
-            $cmd = $existingBalances[$asset] ?? $this->ensureCommand(
-                self::BALANCE_PREFIX . $asset,
-                __('Solde', __FILE__) . ' ' . $asset,
+        $changed = false;
+        foreach ($values as $asset => $amount) {
+            $cmd = $existing[$asset] ?? $this->ensureCommand(
+                $prefix . $asset,
+                $label . ' ' . $asset,
                 'info',
                 'numeric',
-                (string) $asset
+                $currency ?? (string) $asset
             );
-            $this->checkAndUpdateCmd($cmd, $amount);
-            unset($existingBalances[$asset]);
+            $changed = $this->updateAssetCommand($cmd, $amount, $currency) || $changed;
+            unset($existing[$asset]);
         }
-        foreach ($existingBalances as $cmd) {
-            $this->checkAndUpdateCmd($cmd, '0');
+        foreach (array_diff_key($existing, $unpriced) as $cmd) {
+            $changed = $this->updateAssetCommand($cmd, '0', $currency) || $changed;
         }
+        return $changed;
+    }
+
+    private function updateAssetCommand(krakenCmd $cmd, $amount, ?string $currency): bool
+    {
+        if ($currency !== null && $cmd->getUnite() !== $currency) {
+            $cmd->setUnite($currency);
+            $cmd->save();
+            $cmd->event($amount);
+            return true;
+        }
+        return $this->checkAndUpdateCmd($cmd, $amount);
+    }
+
+    private function updateRefreshDate(): void
+    {
         $lastRefresh = $this->ensureCommand('last_refresh', __('Dernière actualisation réussie', __FILE__), 'info', 'string');
         $this->checkAndUpdateCmd($lastRefresh, date('Y-m-d H:i:s'));
     }
@@ -145,17 +591,43 @@ class kraken extends eqLogic
         $cmd->setSubType($subType);
         $cmd->setUnite($unit);
         $cmd->setIsVisible(1);
-        $cmd->setIsHistorized(0);
+        $cmd->setIsHistorized($type === 'info' && $subType === 'numeric' ? 1 : 0);
         $cmd->save();
         return $cmd;
     }
+}
+
+class krakenRefreshDeferred extends RuntimeException
+{
 }
 
 class krakenCmd extends cmd
 {
     public function dontRemoveCmd()
     {
-        return true;
+        return strpos((string) $this->getLogicalId(), kraken::PRICE_PREFIX) !== 0;
+    }
+
+    public function preSave(): void
+    {
+        $logicalId = (string) $this->getLogicalId();
+        if (strpos($logicalId, kraken::PRICE_PREFIX) !== 0) {
+            return;
+        }
+        $equipment = $this->getEqLogic();
+        $asset = substr($logicalId, strlen(kraken::PRICE_PREFIX));
+        if (!$equipment instanceof kraken || !$equipment->isPriceTracker()
+            || $this->getType() !== 'info' || $this->getSubType() !== 'numeric'
+            || !preg_match('/\A[A-Za-z0-9._-]{1,32}\z/', $asset)) {
+            throw new RuntimeException(__('Commande de cours Kraken invalide.', __FILE__));
+        }
+        if ($this->getId() == '') {
+            $currency = $equipment->getPriceCurrency();
+            if (!isset(Market::marketPrices($currency)[$asset])) {
+                throw new RuntimeException(__('Cours Kraken indisponibles pour :', __FILE__) . ' ' . $asset);
+            }
+            $this->setUnite($currency);
+        }
     }
 
     public function execute($_options = [])

@@ -1,0 +1,42 @@
+.eqLogicThumbnailContainer .kraken-equipment-image {
+  position: relative;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.eqLogicThumbnailContainer .kraken-equipment-image > img {
+  display: block;
+}
+
+.eqLogicThumbnailContainer .kraken-equipment-type-badge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 1;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.eqLogicThumbnailContainer .kraken-equipment-card-wallet .kraken-equipment-type-badge {
+  background-color: #352095;
+}
+
+.eqLogicThumbnailContainer .kraken-equipment-card-valuation .kraken-equipment-type-badge {
+  background-color: #1672c4;
+}
+
+.eqLogicThumbnailContainer .kraken-equipment-card-allocation .kraken-equipment-type-badge {
+  background-color: #198754;
+}
+
+.eqLogicThumbnailContainer .kraken-equipment-card-prices .kraken-equipment-type-badge {
+  background-color: #9b4d17;
+}
