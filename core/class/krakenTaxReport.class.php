@@ -213,10 +213,16 @@ final class TaxReport
                         $groupProblems[] = __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__);
                     }
                 } else {
-                    $unreconciledMargin = $marginReason !== null && array_filter($taxGroup, static function (stdClass $entry): bool {
+                    $hasMarginEntry = array_filter($taxGroup, static function (stdClass $entry): bool {
                         return $entry->type === 'margin' || in_array($entry->subtype, ['margin', 'trademargin'], true);
                     }) !== [];
-                    $reason = $unreconciledMargin ? $marginReason : $rejection;
+                    $unreconciledMargin = $marginReason !== null && $hasMarginEntry;
+                    $isMarginLedger = array_filter($taxGroup, static function (stdClass $entry): bool {
+                        return $entry->type === 'margin';
+                    }) !== [];
+                    $reason = $unreconciledMargin
+                        ? ($isMarginLedger ? sprintf(__('Rapprochement global non validé : %s', __FILE__), $marginReason) : $marginReason)
+                        : $rejection;
                     $groupProblems[] = $reason;
                     if ($historyProblem === null) {
                         $historyProblem = $unreconciledMargin ? $marginReason
@@ -301,20 +307,42 @@ final class TaxReport
 
     private static function ledgerProblem(array $group, string $reason): array
     {
+        $movements = [];
+        $subtypes = [];
+        foreach ($group as $entry) {
+            $movements[] = ['asset' => $entry->asset] + $entry->_reportedAmounts;
+            if ($entry->subtype !== '') {
+                $subtypes[] = self::diagnosticCode($entry->subtype);
+            }
+        }
         return self::problemTransaction(
             (float) $group[0]->time,
             (bool) ($group[0]->_marginSynthetic ?? false) ? 'TradesHistory' : 'Ledgers',
             implode(' / ', array_unique(array_column($group, 'type'))),
             implode(' / ', array_unique(array_column($group, 'asset'))),
-            $reason
+            $reason,
+            $movements,
+            $subtypes === [] ? '' : sprintf(__('Sous-type Kraken : %s', __FILE__), implode(' / ', array_unique($subtypes)))
         );
     }
 
-    private static function problemTransaction(float $time, string $source, string $type, string $asset, string $reason): array
+    private static function problemTransaction(
+        float $time,
+        string $source,
+        string $type,
+        string $asset,
+        string $reason,
+        array $movements,
+        string $details = ''
+    ): array
     {
-        return ['_time' => $time,
+        $problem = ['_time' => $time,
             'date' => (new DateTimeImmutable('@' . (int) $time))->setTimezone(new DateTimeZone('Europe/Paris'))->format('d/m/Y H:i:s'),
-            'source' => $source, 'type' => $type, 'asset' => $asset, 'reason' => $reason];
+            'source' => $source, 'type' => $type, 'asset' => $asset, 'reason' => $reason, 'movements' => $movements];
+        if ($details !== '') {
+            $problem['details'] = $details;
+        }
+        return $problem;
     }
 
     /**
@@ -333,29 +361,22 @@ final class TaxReport
         if ($marginLedgerIds === []) {
             return [[], [], null, []];
         }
-        $reject = static function (string $reason, ?stdClass $trade = null) use ($onDiagnostic): array {
+        $reject = static function (string $reason, ?stdClass $trade = null) use ($onDiagnostic, $pairs): array {
             $time = $trade->time ?? null;
             $date = is_numeric($time) && is_finite((float) $time) && (float) $time >= 0
                 ? ' (' . gmdate('d/m/Y H:i:s', (int) $time) . ' UTC)' : '';
             $reason = __('Rapprochement des opérations sur marge impossible', __FILE__) . ' : ' . $reason . $date;
+            $details = $trade === null ? '' : self::tradeIndicators($trade);
             if ($onDiagnostic !== null) {
-                $details = '';
-                if ($trade !== null) {
-                    $linked = $trade->ledgers ?? null;
-                    $details = sprintf(
-                        __(' — sens="%s", paire="%s", postxid=%s, marqueur closing=%s, ledgers=%s', __FILE__),
-                        self::diagnosticCode($trade->type ?? null),
-                        self::diagnosticCode($trade->pair ?? null),
-                        is_string($trade->postxid ?? null) && $trade->postxid !== '' ? 'présent' : 'absent',
-                        self::isClosingTrade($trade) ? 'présent' : 'absent',
-                        is_array($linked) ? 'tableau (' . count($linked) . ')' : gettype($linked)
-                    );
-                }
-                $onDiagnostic('Bilan fiscal : ' . $reason . $details . '.');
+                $context = $trade === null ? '' : sprintf(
+                    __(' — sens="%s", paire="%s" ; %s', __FILE__),
+                    self::diagnosticCode($trade->type ?? null), self::diagnosticCode($trade->pair ?? null), $details
+                );
+                $onDiagnostic('Bilan fiscal : ' . $reason . $context . '.');
             }
             $problems = $date === '' ? [] : [self::problemTransaction(
                 (float) $time, 'TradesHistory', self::diagnosticCode($trade->type ?? null),
-                self::diagnosticCode($trade->pair ?? null), $reason
+                self::diagnosticCode($trade->pair ?? null), $reason, self::tradeProblemMovements($trade, $pairs), $details
             )];
             return [[], [], $reason, $problems];
         };
@@ -409,8 +430,7 @@ final class TaxReport
                 return $reject(__('paire absente de la liste actuelle des marchés Kraken', __FILE__), $trade);
             }
             foreach (['vol' => $volume, 'cost' => $cost, 'fee' => $fee] as $field => $amount) {
-                if (!self::isDecimal($amount) || !is_finite((float) $amount)
-                    || ($field !== 'fee' && (float) $amount <= 0)) {
+                if (!self::isDecimal($amount) || ($field !== 'fee' && (float) $amount <= 0)) {
                     return $reject(sprintf(__('champ de transaction invalide : %s', __FILE__), $field), $trade);
                 }
             }
@@ -451,6 +471,9 @@ final class TaxReport
                 }
                 $openPositions[$id] = ['asset' => $base, 'remaining' => (float) $volume];
             } else {
+                if ($side === 'buy') {
+                    return $reject(__('clôture d’une position courte (buy avec postxid), hors périmètre du calcul', __FILE__), $trade);
+                }
                 if (!is_string($positionId) || !isset($openPositions[$positionId])) {
                     return $reject(__('ouverture de la position référencée par postxid absente de l’historique reconstruit', __FILE__), $trade);
                 }
@@ -527,6 +550,40 @@ final class TaxReport
         return is_string($trade->misc ?? null) && in_array('closing', explode(',', $trade->misc), true);
     }
 
+    private static function tradeProblemMovements(stdClass $trade, array $pairs): array
+    {
+        $pair = $trade->pair ?? null;
+        $assets = is_string($pair) ? ($pairs[$pair] ?? []) : [];
+        $decimal = static function ($value): ?string {
+            return self::isDecimal($value, true) ? $value : null;
+        };
+        return [
+            ['asset' => isset($assets['base']) ? self::diagnosticCode($assets['base']) : __('actif de base', __FILE__),
+                'amount' => $decimal($trade->vol ?? null), 'fee' => null],
+            ['asset' => isset($assets['quote']) ? self::diagnosticCode($assets['quote']) : __('devise de cotation', __FILE__),
+                'amount' => $decimal($trade->cost ?? null), 'fee' => $decimal($trade->fee ?? null)],
+        ];
+    }
+
+    private static function tradeIndicators(stdClass $trade): string
+    {
+        $margin = $trade->margin ?? null;
+        $marginState = !is_numeric($margin) ? __('absent ou invalide', __FILE__)
+            : ((float) $margin > 0 ? __('positif', __FILE__) : __('nul', __FILE__));
+        $positionStatus = in_array($trade->posstatus ?? null, ['open', 'closed'], true)
+            ? $trade->posstatus : __('absent', __FILE__);
+        $linked = $trade->ledgers ?? null;
+        $ledgerState = is_array($linked) ? 'tableau (' . count($linked) . ')' : gettype($linked);
+        return sprintf(
+            __('margin=%s, posstatus=%s, postxid=%s, closing=%s, ledgers=%s', __FILE__),
+            $marginState,
+            $positionStatus,
+            is_string($trade->postxid ?? null) && $trade->postxid !== '' ? __('présent', __FILE__) : __('absent', __FILE__),
+            self::isClosingTrade($trade) ? __('présent', __FILE__) : __('absent', __FILE__),
+            $ledgerState
+        );
+    }
+
     private static function diagnosticCode($value): string
     {
         return is_string($value) && preg_match('/\A[A-Za-z0-9._\/-]{0,64}\z/', $value)
@@ -544,18 +601,19 @@ final class TaxReport
 
         $normalized = clone $entry;
         foreach (['amount', 'fee', 'balance'] as $field) {
-            if (!is_string($entry->$field ?? null) || !preg_match('/\A-?[0-9]+(?:\.[0-9]+)?\z/', $entry->$field)
-                || !is_finite((float) $entry->$field)) {
+            if (!self::isDecimal($entry->$field ?? null, true)) {
                 throw new RuntimeException(__('Un montant du registre Kraken est invalide.', __FILE__));
             }
             $normalized->$field = (float) $entry->$field;
         }
+        $normalized->_reportedAmounts = ['amount' => $entry->amount, 'fee' => $entry->fee];
         return $normalized;
     }
 
-    private static function isDecimal($value): bool
+    private static function isDecimal($value, bool $signed = false): bool
     {
-        return is_string($value) && preg_match('/\A[0-9]+(?:\.[0-9]+)?\z/', $value) === 1;
+        return is_string($value) && preg_match('/\A' . ($signed ? '-?' : '') . '[0-9]+(?:\.[0-9]+)?\z/', $value) === 1
+            && is_finite((float) $value);
     }
 
     private static function isEuro(stdClass $entry): bool

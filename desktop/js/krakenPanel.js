@@ -38,6 +38,13 @@
         for (const value of values) row.insertCell().textContent = value
       }
 
+      function problemAmounts(problem, field) {
+        return problem.movements
+          ?.filter(movement => typeof movement[field] === 'string')
+          .map(movement => `${quantity.format(movement[field])} ${movement.asset}`)
+          .join(' ; ') || '—'
+      }
+
       function setCalculating(active) {
         button.disabled = active
         progress.hidden = !active
@@ -135,7 +142,8 @@
             noProblems.hidden = report.problemTransactions.length !== 0
             problemTable.hidden = report.problemTransactions.length === 0
             for (const problem of report.problemTransactions) {
-              appendRow(problemRows, [problem.date, problem.source, problem.type, problem.asset, problem.reason])
+              appendRow(problemRows, [problem.date, problem.source, problem.type, problem.asset,
+                problemAmounts(problem, 'amount'), problemAmounts(problem, 'fee'), problem.reason, problem.details || '—'])
             }
           }
           portfolio.replaceChildren()

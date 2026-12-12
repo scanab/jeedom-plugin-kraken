@@ -109,6 +109,22 @@ expect([
     ['date' => '01/03/2026 12:00:00', 'type' => 'deposit', 'asset' => 'XXBT', 'amount' => 2.0, 'fee' => 0.0],
 ], $report['cryptoTransfers'], 'Les dépôts et retraits crypto sont listés séparément des mouvements EUR, USD et des échanges');
 
+$toStaking = movement('2026-03-01T11:00:00Z', 'STAKE', 'transfer', 'XETH', '-0.5', '0.5');
+$toStaking->subtype = 'spottostaking';
+$stakedCredit = movement('2026-03-01T11:00:01Z', 'STAKE', 'transfer', 'ETH2.S', '0.5', '0.5');
+$stakedCredit->subtype = 'stakingfromspot';
+$stakingReward = movement('2026-03-01T11:01:00Z', 'REWARD', 'earn', 'ETH2.S', '0.000000000000000001', '0.500000000000000001');
+$stakingReward->subtype = 'reward';
+$stakingReport = TaxReport::summarize(array_merge([$stakingReward, $stakedCredit, $toStaking], $ledger), $date, true, $price);
+expect('incomplete', $stakingReport['years'][0]['status'], 'Le diagnostic de staking ne modifie pas le traitement fiscal');
+expect([
+    ['Sous-type Kraken : reward', ['asset' => 'ETH2.S', 'amount' => '0.000000000000000001', 'fee' => '0']],
+    ['Sous-type Kraken : stakingfromspot', ['asset' => 'ETH2.S', 'amount' => '0.5', 'fee' => '0']],
+    ['Sous-type Kraken : spottostaking', ['asset' => 'XETH', 'amount' => '-0.5', 'fee' => '0']],
+], array_map(static function (array $problem): array {
+    return [$problem['details'], $problem['movements'][0]];
+}, $stakingReport['problemTransactions']), 'Les deux côtés du transfert de staking et la récompense restent distincts et les décimales du registre sont conservées');
+
 $oldMovements = [
     movement('2016-04-25T10:00:00Z', 'D', 'deposit', 'ZEUR', '400', '400'),
     movement('2017-05-01T10:00:00Z', 'W', 'withdrawal', 'ZEUR', '-25', '375'),
@@ -235,9 +251,12 @@ $problems = TaxReport::summarize(array_reverse(array_merge($oldMovements, [
 ])), $openingReportDate, true, $price)['problemTransactions'];
 expect([
     ['date' => '27/04/2018 14:00:00', 'source' => 'Ledgers', 'type' => 'transfer', 'asset' => 'ZEUR',
-        'reason' => 'type d’opération hors périmètre'],
+        'reason' => 'type d’opération hors périmètre', 'movements' => [['asset' => 'ZEUR', 'amount' => '1', 'fee' => '0']]],
     ['date' => '27/04/2018 01:44:31', 'source' => 'Ledgers', 'type' => 'trade', 'asset' => 'ZEUR / XXBT',
-        'reason' => $noMarginHistory],
+        'reason' => $noMarginHistory, 'movements' => [
+            ['asset' => 'ZEUR', 'amount' => '-11.12', 'fee' => '0.13'],
+            ['asset' => 'XXBT', 'amount' => '0.25', 'fee' => '0'],
+        ], 'details' => 'Sous-type Kraken : margin'],
 ], $problems, 'Tous les groupes non pris en charge sont listés après le premier blocage, une seule fois et du plus récent au plus ancien');
 
 $missingValue = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, static function (): ?float { return null; })['years'][0];
@@ -340,6 +359,16 @@ expect([false, 'incomplete'], [$nonEuroMarginReport['marginReconciled'], $nonEur
 expect(true, strpos($nonEuroMarginReport['openingBasisReason'], 'paire de position non cotée en EUR') !== false,
     'Le motif distingue une paire non EUR d’une paire inconnue');
 
+$unknownPairTrade = clone $marginOpen;
+$unknownPairTrade->pair = 'DELISTEDPAIR';
+unset($unknownPairTrade->cost);
+$unknownPairReport = TaxReport::summarize($marginLedger, $openingReportDate, true, $price, null,
+    ['OPEN' => $unknownPairTrade], $marginPairAssets);
+expect([
+    ['asset' => 'actif de base', 'amount' => '0.5', 'fee' => null],
+    ['asset' => 'devise de cotation', 'amount' => null, 'fee' => '0.05'],
+], $unknownPairReport['problemTransactions'][0]['movements'], 'Une paire inconnue ne donne ni unités inventées ni montant nul pour une valeur manquante');
+
 $noLedgerLinks = clone $marginOpen;
 unset($noLedgerLinks->ledgers);
 $noLedgerLinks->ordertxid = 'PRIVATE-ORDER-ID';
@@ -352,16 +381,29 @@ expect([false, 'incomplete', 2], [
 ], 'Des liens ledgers absents restent bloquants et sont visibles pour l’exécution et pour le registre');
 expect(true, strpos($noLinksReport['openingBasisReason'], 'liens ledgers absents') !== false,
     'Le défaut des liens retournés par Kraken apparaît dans le résultat');
-expect(true, strpos($diagnostics[1], 'sens="buy", paire="XXBTZEUR", postxid=absent, marqueur closing=absent, ledgers=NULL') !== false,
+expect(true, strpos($diagnostics[1], 'margin=positif, posstatus=absent, postxid=absent, closing=absent, ledgers=NULL') !== false,
     'Le diagnostic détaille les caractéristiques du rejet sans données privées');
 expect(false, strpos(implode("\n", $diagnostics), 'PRIVATE-') !== false
     || strpos(implode("\n", $diagnostics), 'M-OPEN') !== false
-    || strpos(implode("\n", $diagnostics), '119.9') !== false,
-    'Les identifiants et soldes ne sont pas journalisés');
+    || strpos(implode("\n", $diagnostics), '119.9') !== false
+    || strpos(implode("\n", $diagnostics), '0.05') !== false,
+    'Les identifiants, montants et soldes ne sont pas journalisés');
 expect(['27/04/2018 12:00:00', 'TradesHistory', 'buy', 'XXBTZEUR'], [
     $noLinksReport['problemTransactions'][0]['date'], $noLinksReport['problemTransactions'][0]['source'],
     $noLinksReport['problemTransactions'][0]['type'], $noLinksReport['problemTransactions'][0]['asset'],
 ], 'L’exécution rejetée apparaît dans le tableau avec sa date en heure de Paris');
+expect([
+    ['asset' => 'XXBT', 'amount' => '0.5', 'fee' => null],
+    ['asset' => 'ZEUR', 'amount' => '50', 'fee' => '0.05'],
+], $noLinksReport['problemTransactions'][0]['movements'], 'L’exécution rejetée indique le volume et le montant brut, avec les frais dans la devise de cotation');
+expect(true, strpos($noLinksReport['problemTransactions'][0]['details'] ?? '', 'ledgers=NULL') !== false,
+    'Le tableau affiche les indices sûrs expliquant le rejet de TradesHistory');
+$marginLedgerProblem = array_values(array_filter($noLinksReport['problemTransactions'], static function (array $problem): bool {
+    return $problem['source'] === 'Ledgers' && $problem['type'] === 'margin';
+}))[0] ?? null;
+expect(true, is_array($marginLedgerProblem)
+    && strpos($marginLedgerProblem['reason'], 'Rapprochement global non validé') !== false,
+    'Les écritures margin indiquent un échec global sans leur attribuer le motif détaillé du trade');
 
 $unlinkedClose = clone $marginOpen;
 $unlinkedClose->margin = '0';
@@ -372,6 +414,17 @@ expect([false, 'incomplete', true], [
     $closeReport['marginReconciled'], $closeReport['years'][0]['status'],
     strpos($closeReport['openingBasisReason'], 'clôture sans lien postxid') !== false,
 ], 'Une clôture marquée closing, même de marge initiale nulle, ne peut pas être ignorée ni transformée en ouverture');
+
+$shortClose = clone $marginOpen;
+$shortClose->postxid = 'PRIVATE-OPEN-ID';
+$shortClose->misc = 'closing';
+$shortCloseReport = TaxReport::summarize($marginLedger, $openingReportDate, true, $price, null,
+    ['SHORT-CLOSE' => $shortClose], $marginPairAssets);
+expect(true, strpos($shortCloseReport['openingBasisReason'], 'clôture d’une position courte') !== false,
+    'Un buy avec postxid est classé comme clôture short, pas comme ouverture absente');
+expect(true, strpos($shortCloseReport['problemTransactions'][0]['details'] ?? '', 'postxid=présent') !== false
+    && strpos($shortCloseReport['problemTransactions'][0]['details'], 'closing=présent') !== false,
+    'Le tableau explique le rejet avec des marqueurs de présence sans divulguer leurs identifiants');
 
 $partialMarginLedger = [
     'D' => movement('2018-01-01T10:00:00Z', 'D', 'deposit', 'ZEUR', '100', '100'),

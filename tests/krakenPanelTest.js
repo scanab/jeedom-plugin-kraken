@@ -280,18 +280,25 @@ test('a successfully reconciled margin report displays its calculation caveat', 
   assert.equal(ui.elements['[data-tax-margin]'].hidden, false)
 })
 
-test('problem transactions display their dates, sources, assets and precise rejection reasons', async () => {
+test('problem transactions display amounts and fees in their own units alongside the rejection reason', async () => {
   const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
   await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, problemTransactions: [
-    { date: '26/04/2018 19:45:44', source: 'TradesHistory', type: 'buy', asset: 'XXBTZEUR', reason: 'missing ledger links' },
-    { date: '26/04/2018 19:45:44', source: 'Ledgers', type: 'margin', asset: 'ZEUR', reason: 'global reconciliation not validated' }
+    { date: '26/04/2018 19:45:44', source: 'TradesHistory', type: 'buy', asset: 'XXBTZEUR', reason: 'short close',
+      details: 'postxid present; closing marker present', movements: [
+        { asset: 'XXBT', amount: '0.1234567890123456789', fee: null },
+        { asset: 'ZEUR', amount: '50', fee: '0.05' }
+      ] },
+    { date: '26/04/2018 19:45:44', source: 'Ledgers', type: 'margin', asset: 'ZEUR', reason: 'global reconciliation not validated',
+      movements: [{ asset: 'ZEUR', amount: '0', fee: '0.00000001' }] },
+    { date: '26/04/2018 19:45:44', source: 'Ledgers', type: 'transfer', asset: 'XETH', reason: 'unsupported transfer' }
   ] } })
   assert.equal(ui.elements['[data-tax-problems]'].hidden, false)
   assert.equal(ui.elements['[data-tax-problems-table]'].hidden, false)
   assert.equal(ui.elements['[data-tax-problems-empty]'].hidden, true)
   assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values.map(row => row.map(cell => cell.textContent)), [
-    ['26/04/2018 19:45:44', 'TradesHistory', 'buy', 'XXBTZEUR', 'missing ledger links'],
-    ['26/04/2018 19:45:44', 'Ledgers', 'margin', 'ZEUR', 'global reconciliation not validated']
+    ['26/04/2018 19:45:44', 'TradesHistory', 'buy', 'XXBTZEUR', '0,1234567890123456789 XXBT ; 50 ZEUR', '0,05 ZEUR', 'short close', 'postxid present; closing marker present'],
+    ['26/04/2018 19:45:44', 'Ledgers', 'margin', 'ZEUR', '0 ZEUR', '0,00000001 ZEUR', 'global reconciliation not validated', '—'],
+    ['26/04/2018 19:45:44', 'Ledgers', 'transfer', 'XETH', '—', '—', 'unsupported transfer', '—']
   ])
 })
 

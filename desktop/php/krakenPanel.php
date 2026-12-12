@@ -252,10 +252,10 @@ $escape = static function (string $text): string {
                 </table></div>
                 <section data-tax-problems hidden>
                     <h4>{{Transactions à vérifier}}</h4>
-                    <p class="help-block">{{Cette liste regroupe les opérations non prises en charge, les incohérences de soldes et les cessions dont la valorisation est indisponible. Pour la marge, elle distingue l’exécution à l’origine du rejet et les écritures dont le rapprochement global n’a pas pu être validé. Une opération signalée n’est pas nécessairement erronée dans Kraken ni imposable. La liste ne lève aucun blocage fiscal.}}</p>
+                    <p class="help-block">{{Cette liste regroupe les opérations non prises en charge, les incohérences de soldes et les cessions dont la valorisation est indisponible. Les montants sont hors frais et affichés dans leur actif d’origine. Pour la marge, la liste distingue l’exécution à l’origine du rejet et les écritures dont le rapprochement global n’a pas pu être validé. Une opération signalée n’est pas nécessairement erronée dans Kraken ni imposable. La liste ne lève aucun blocage fiscal.}}</p>
                     <p data-tax-problems-empty hidden>{{Aucune transaction problématique repérée par les contrôles du plugin. Cela ne garantit pas que la déclaration fiscale est complète.}}</p>
                     <div class="table-responsive" data-tax-problems-table hidden><table class="table table-condensed table-striped">
-                        <thead><tr><th>{{Date (Paris)}}</th><th>{{Source Kraken}}</th><th>{{Type / sens}}</th><th>{{Actif(s) / paire}}</th><th>{{Motif}}</th></tr></thead>
+                        <thead><tr><th>{{Date (Paris)}}</th><th>{{Source Kraken}}</th><th>{{Type / sens}}</th><th>{{Actif(s) / paire}}</th><th>{{Montant(s) hors frais}}</th><th>{{Frais}}</th><th>{{Motif}}</th><th>{{Indices de rapprochement}}</th></tr></thead>
                         <tbody data-tax-problems-rows></tbody>
                     </table></div>
                 </section>
