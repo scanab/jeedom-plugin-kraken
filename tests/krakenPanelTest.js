@@ -144,6 +144,12 @@ test('fiscal estimates show progress only while the current request is running',
   assert.equal(progress.hidden, true)
   const first = submit()
   assert.equal(progress.hidden, false)
+  assert.equal(elements['#krakenTaxWallet'].disabled, true)
+  assert.equal(elements['#krakenTaxExclusive'].disabled, true)
+  await submit()
+  callbacks.change()
+  assert.equal(requests.length, 1)
+  assert.equal(progress.hidden, false)
   respond.shift()({
     ok: true,
     json: async () => ({ state: 'ok', result: { asOf: '12/12/2026 12:00:00', years: [
@@ -158,18 +164,19 @@ test('fiscal estimates show progress only while the current request is running',
   assert.deepEqual(row.slice(-3), ['unavailable', 'unavailable', 'unconfirmed'])
   assert.equal(elements['[data-tax-results]'].hidden, false)
   assert.equal(progress.hidden, true)
+  assert.equal(elements['#krakenTaxWallet'].disabled, false)
+  assert.equal(elements['#krakenTaxExclusive'].disabled, false)
   callbacks.change()
   assert.equal(elements['[data-tax-results]'].hidden, true)
 
-  const stale = submit()
-  callbacks.change()
-  assert.equal(progress.hidden, true)
   const current = submit()
-  respond.shift()({ ok: false })
-  await stale
+  callbacks.change()
+  await submit()
+  assert.equal(requests.length, 2)
   assert.equal(progress.hidden, false)
   respond.shift()({ ok: false })
   await current
   assert.equal(elements['[data-tax-status]'].textContent, 'failed')
   assert.equal(progress.hidden, true)
+  assert.equal(button.disabled, false)
 })

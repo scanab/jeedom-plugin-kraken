@@ -119,6 +119,10 @@ Dans **Accueil → Kraken → Fiscalité française**, sélectionnez un portefeu
 
 Le bilan présente les cessions et les mouvements EUR inscrits dans le registre du compte Spot par défaut, par année civile à partir de l’historique disponible (au plus tôt 2019). L’année en cours est provisoire. Ne confirmez le périmètre que si ce compte couvre tout le portefeuille et toutes les opérations crypto du foyer, y compris les acquisitions antérieures. L’outil ne rapproche pas d’autres comptes ni wallets.
 
+Un seul bilan peut être calculé à la fois pour un même portefeuille, même depuis plusieurs onglets ou utilisateurs. Les paramètres du formulaire restent désactivés pendant l’attente. Si une requête HTTP expire alors que le serveur travaille encore, une nouvelle demande ne redémarre pas le calcul et signale qu’un bilan est déjà en cours.
+
+En niveau **Debug**, le journal `kraken` indique les pages lues au fil du calcul. Le total des pages et des écritures s’affiche une fois le registre entièrement lu : Kraken ne fournit pas ce total à l’avance.
+
 Seuls les achats et ventes contre euros et les échanges crypto-crypto sans soulte ni frais font partie du calcul. Les historiques incohérents, les opérations hors périmètre (notamment les transferts crypto, Earn, marge et dérivés) ou les cours manquants empêchent le calcul fiscal à partir de l’année concernée. Les cours des autres actifs sont estimés à partir des transactions publiques Kraken sur une paire directe en EUR, au plus une minute avant la date retenue. L’écran détaille les années d’application et renvoie à la [méthode de calcul du BOFiP](https://bofip.impots.gouv.fr/bofip/11968-PGP.html/identifiant%3DBOI-RPPM-PVBMC-30-20-20190902), à l’[annexe 2086](https://www.impots.gouv.fr/formulaire/2086/declaration-des-plus-ou-moins-values-de-cessions-dactifs-numeriques) et au [formulaire 3916-bis](https://www.impots.gouv.fr/formulaire/3916/declaration-par-un-resident-dun-compte-letranger-ou-dun-contrat-de-capitalisation-o). Le plugin ne calcule pas l’impôt.
 
 ## Dépannage

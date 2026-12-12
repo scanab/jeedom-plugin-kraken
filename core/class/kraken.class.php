@@ -466,6 +466,26 @@ class kraken extends eqLogic
     public static function getAnnualTaxReport($walletId, bool $exclusive): array
     {
         $wallet = self::findSourceWallet($walletId, null, true);
+        $handle = @fopen(jeedom::getTmpFolder('kraken') . '/tax-report-' . (int) $wallet->getId() . '.lock', 'c');
+        if ($handle === false) {
+            throw new RuntimeException(__('Impossible d’ouvrir le verrou du bilan fiscal Kraken.', __FILE__));
+        }
+        try {
+            if (!flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                if ($wouldBlock) {
+                    log::add('kraken', 'debug', __('Bilan fiscal : nouvelle demande refusée, un calcul est déjà en cours pour ce portefeuille.', __FILE__));
+                    throw new RuntimeException(__('Un bilan fiscal est déjà en cours pour ce portefeuille. Cette demande ne relance pas le calcul.', __FILE__));
+                }
+                throw new RuntimeException(__('Impossible de verrouiller le bilan fiscal Kraken.', __FILE__));
+            }
+            return self::calculateAnnualTaxReport($wallet, $exclusive);
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    private static function calculateAnnualTaxReport(self $wallet, bool $exclusive): array
+    {
         require_once __DIR__ . '/krakenTaxReport.class.php';
 
         $asOf = new DateTimeImmutable();
@@ -535,7 +555,11 @@ class kraken extends eqLogic
             }
         } while ($cursor !== null);
 
-        log::add('kraken', 'debug', __('Bilan fiscal : registre complet, début du calcul annuel et des valorisations.', __FILE__));
+        log::add('kraken', 'debug', sprintf(
+            __('Bilan fiscal : registre complet (pages lues : %d, écritures : %d). Début du calcul annuel et des valorisations.', __FILE__),
+            $pageNumber,
+            count($ledger)
+        ));
         $pairs = null;
         $quotesChecked = 0;
         $quotesMissing = 0;

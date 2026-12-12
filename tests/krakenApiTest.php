@@ -934,9 +934,28 @@ namespace Jeedom\Kraken {
                 'amount' => $second ? '40' : '60', 'fee' => '0', 'balance' => $second ? '40' : '100',
             ]];
             return json_encode(['error' => [], 'result' => [
-                'ledger' => $ledger, 'cursor' => $second ? new \stdClass() : ['next' => 'next+page='],
+                'ledger' => $ledger, 'count' => null, 'cursor' => $second ? new \stdClass() : ['next' => 'next+page='],
             ]], JSON_THROW_ON_ERROR);
         };
+        $taxLockFile = \jeedom::$tmpFolder . '/tax-report-5.lock';
+        $taxLock = fopen($taxLockFile, 'c');
+        if ($taxLock === false) {
+            throw new \RuntimeException('Impossible d’ouvrir le verrou de concurrence du bilan.');
+        }
+        try {
+            expect(true, flock($taxLock, LOCK_EX | LOCK_NB), 'Un bilan concurrent détient son propre verrou');
+            try {
+                \kraken::getAnnualTaxReport('5', true);
+                throw new \LogicException('Un second bilan du même portefeuille doit être refusé.');
+            } catch (\RuntimeException $e) {
+                expect(true, strpos($e->getMessage(), 'Un bilan fiscal est déjà en cours') === 0,
+                    'La nouvelle demande ne redémarre pas le calcul');
+            }
+            expect([], $pageRequests, 'Aucun appel Kraken pour la demande concurrente');
+        } finally {
+            fclose($taxLock);
+        }
+        \log::$messages = [];
         $lock = fopen($nonceFile, 'c+');
         if ($lock === false) {
             throw new \RuntimeException('Impossible d’ouvrir le verrou de test du bilan fiscal.');
@@ -962,12 +981,35 @@ namespace Jeedom\Kraken {
             'Bilan fiscal : actualisation Kraken en cours, nouvelle tentative de la page 1 dans 1 s.',
             'Bilan fiscal : page 1 lue, écritures cumulées : 1.',
             'Bilan fiscal : page 2 lue, écritures cumulées : 2.',
-        ], array_slice($debugMessages, 1, 3), 'Le bilan signale l’attente, reprend dès que le verrou se libère et journalise chaque page lue');
+            'Bilan fiscal : registre complet (pages lues : 2, écritures : 2). Début du calcul annuel et des valorisations.',
+        ], array_slice($debugMessages, 1, 4), 'Le bilan signale l’attente, reprend et journalise les pages puis le total du registre complet');
         expect(true, strpos($debugMessages[count($debugMessages) - 1], 'Bilan fiscal : calcul terminé') === 0,
             'La fin du bilan est signalée après le calcul');
+        $taxLock = fopen($taxLockFile, 'c');
+        if ($taxLock === false) {
+            throw new \RuntimeException('Impossible de relire le verrou de concurrence du bilan.');
+        }
+        try {
+            expect(true, flock($taxLock, LOCK_EX | LOCK_NB), 'Le bilan terminé libère son verrou');
+            flock($taxLock, LOCK_UN);
+            $GLOBALS['reply'] = '{"error":["EGeneral:Permission denied"]}';
+            try {
+                \kraken::getAnnualTaxReport('5', true);
+                throw new \LogicException('Le refus Kraken doit rester visible.');
+            } catch (\RuntimeException $e) {
+                expect(true, strpos($e->getMessage(), 'Query ledger entries') !== false,
+                    'Les erreurs du calcul ne sont pas masquées par le verrou');
+            }
+            expect(true, flock($taxLock, LOCK_EX | LOCK_NB), 'Un bilan en erreur libère aussi son verrou');
+        } finally {
+            fclose($taxLock);
+        }
     } finally {
         if (is_file($nonceFile)) {
             unlink($nonceFile);
+        }
+        if (isset($taxLockFile) && is_file($taxLockFile)) {
+            unlink($taxLockFile);
         }
         rmdir(\jeedom::$tmpFolder);
     }

@@ -20,18 +20,22 @@
       const format = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       const money = value => Number.isFinite(value) ? format.format(value) : tax.dataset.unavailable
       let request = 0
+      let calculating = false
 
       function appendRow(table, values) {
         const row = table.insertRow()
         for (const value of values) row.insertCell().textContent = value
       }
 
-      function setCalculating(calculating) {
-        button.disabled = calculating
-        progress.hidden = !calculating
+      function setCalculating(active) {
+        button.disabled = active
+        progress.hidden = !active
+        wallet.disabled = active
+        exclusive.disabled = active
       }
 
       form.addEventListener('change', () => {
+        if (calculating) return
         request++
         setCalculating(false)
         results.hidden = true
@@ -40,6 +44,8 @@
 
       form.addEventListener('submit', async event => {
         event.preventDefault()
+        if (calculating) return
+        calculating = true
         const current = ++request
         setCalculating(true)
         results.hidden = true
@@ -90,7 +96,10 @@
         } catch (error) {
           if (current === request && panel.isConnected) status.textContent = error.message || tax.dataset.error
         } finally {
-          if (current === request) setCalculating(false)
+          if (current === request) {
+            calculating = false
+            setCalculating(false)
+          }
         }
       })
     }
