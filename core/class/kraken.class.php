@@ -785,7 +785,7 @@ class kraken extends eqLogic
             }
             $rate = isset($pairs[$asset]) && microtime(true) < $deadline ? Api::getEuroRateAt($pairs[$asset], $time) : null;
             if ($rate === null && $indicative && isset($pairs[$asset])) {
-                foreach ([900, 86400] as $lookback) {
+                foreach ([900, 3600, 86400] as $lookback) {
                     if (microtime(true) >= $deadline) {
                         break;
                     }

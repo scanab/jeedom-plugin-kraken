@@ -1061,8 +1061,9 @@ namespace Jeedom\Kraken {
         $jobRequests = [];
         $now = new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris'));
         $purchaseTime = $now->setDate((int) $now->format('Y'), 1, 1)->setTime(0, 0)->getTimestamp();
+        $valuationTime = $now->getTimestamp();
         expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'La consultation initiale sans bilan ne lance aucune tâche');
-        $GLOBALS['reply'] = static function ($url) use (&$jobRequests, $purchaseTime): string {
+        $GLOBALS['reply'] = static function ($url) use (&$jobRequests, $purchaseTime, $valuationTime): string {
             $jobRequests[] = $url;
             $job = \kraken::getAnnualTaxReportJob('5', '', true);
             if ($url === 'https://api.kraken.com/0/private/Ledgers') {
@@ -1094,9 +1095,11 @@ namespace Jeedom\Kraken {
                 return '{"error":[],"result":{"XETHZEUR":{"aclass_base":"currency","base":"XETH","quote":"ZEUR","wsname":"ETH/EUR"}}}';
             }
             expect(true, strpos($url, 'https://api.kraken.com/0/public/Trades?') === 0, 'Seuls les appels nécessaires au bilan sont effectués');
-            if (count($jobRequests) === 5) {
+            if (count($jobRequests) === 6) {
                 parse_str(parse_url($url, PHP_URL_QUERY), $query);
                 expect('XETHZEUR', $query['pair'], 'Un solde ETH2.S est valorisé sur le marché de l’ETH');
+                expect((string) (int) floor($valuationTime - 3600), substr($query['since'], 0, -9),
+                    'La recherche essaie une fenêtre d’une heure avant de passer à 24 heures');
                 return json_encode(['error' => [], 'result' => ['XETHZEUR' => [['125', '1', (int) substr($query['since'], 0, -9) + 60]]]], JSON_THROW_ON_ERROR);
             }
             return '{"error":[],"result":{"XETHZEUR":[]}}';
@@ -1135,7 +1138,7 @@ namespace Jeedom\Kraken {
         expect($finished, \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true), 'Une lecture répétée du résultat ne déclenche aucun calcul');
         expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'Un bilan terminé n’est pas confondu avec un travail en cours au chargement');
         \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
-        expect(5, count($jobRequests), 'Les consultations de progression et un lancement répété ne font aucun appel Kraken supplémentaire');
+        expect(6, count($jobRequests), 'Les consultations de progression et un lancement répété ne font aucun appel Kraken supplémentaire');
         try {
             \kraken::getAnnualTaxReportJob('5', $queued['jobId'], false);
             throw new \LogicException('Le suivi ne doit pas exposer un résultat avec un autre périmètre.');
