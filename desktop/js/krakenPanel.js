@@ -50,6 +50,7 @@
           error.code = data?.code
           throw error
         }
+        if (action === 'getAnnualTaxReportStatus' && !jobId && data.result === null) return null
         if (typeof data.result?.jobId !== 'string' || !['pending', 'running', 'done', 'error'].includes(data.result.status)) {
           throw new Error(tax.dataset.error)
         }
@@ -62,10 +63,15 @@
         setCalculating(false)
         results.hidden = true
         status.textContent = ''
+        resume()
       })
 
       form.addEventListener('submit', async event => {
         event.preventDefault()
+        await followReport()
+      })
+
+      async function followReport(initialJob) {
         if (calculating) return
         calculating = true
         const current = ++request
@@ -75,8 +81,10 @@
         try {
           const storageKey = `kraken.taxReport:${wallet.value}:${exclusive.checked ? '1' : '0'}`
           const savedJobId = sessionStorage.getItem(storageKey)
-          let job
-          if (savedJobId) {
+          let job = initialJob
+          if (job) {
+            sessionStorage.setItem(storageKey, job.jobId)
+          } else if (savedJobId) {
             try {
               job = await queryJob('getAnnualTaxReportStatus', savedJobId)
             } catch (error) {
@@ -142,7 +150,39 @@
             setCalculating(false)
           }
         }
-      })
+      }
+
+      async function resume() {
+        const current = request
+        const storageKey = `kraken.taxReport:${wallet.value}:${exclusive.checked ? '1' : '0'}`
+        try {
+          const savedJobId = sessionStorage.getItem(storageKey)
+          let job = await queryJob('getAnnualTaxReportStatus', savedJobId)
+          while (current === request && panel.isConnected && !calculating && job) {
+            if (savedJobId || job.exclusive === exclusive.checked) {
+              await followReport(job)
+              return
+            }
+            progress.hidden = false
+            status.textContent = tax.dataset.otherScope
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            if (current !== request || !panel.isConnected || calculating) return
+            job = await queryJob('getAnnualTaxReportStatus')
+          }
+          if (current === request && panel.isConnected && !calculating) {
+            progress.hidden = true
+            status.textContent = ''
+          }
+        } catch (error) {
+          if (current === request && panel.isConnected && !calculating) {
+            if (error.code === 410) sessionStorage.removeItem(storageKey)
+            progress.hidden = true
+            status.textContent = error.message || tax.dataset.error
+          }
+        }
+      }
+
+      resume()
     }
   }
 

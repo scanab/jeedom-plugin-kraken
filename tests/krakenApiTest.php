@@ -96,9 +96,14 @@ namespace {
         public static $tasks = [];
         public static $failRun = false;
         public $options;
+        public $removed = false;
+        public $halted = false;
+        public $failRemove = false;
+        private $class;
+        private $function;
         private $id;
-        public function setClass($class) {}
-        public function setFunction($function) {}
+        public function setClass($class) { $this->class = $class; }
+        public function setFunction($function) { $this->function = $function; }
         public function setOption($options) { $this->options = $options; }
         public function setEnable($enable) {}
         public function setOnce($once) {}
@@ -108,9 +113,27 @@ namespace {
         public function save() { self::$tasks[] = $this; $this->id = count(self::$tasks); }
         public function getId() { return $this->id; }
         public function run() {
+            $code = '$handle = fopen($argv[1], "c");'
+                . 'if ($handle === false || !flock($handle, LOCK_EX | LOCK_NB)) exit(1);'
+                . 'fclose($handle);';
+            $output = [];
+            $exitCode = 0;
+            exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code) . ' -- '
+                . escapeshellarg(jeedom::$tmpFolder . '/tax-job-' . $this->options['walletId'] . '.lock'), $output, $exitCode);
+            Jeedom\Kraken\expect(0, $exitCode,
+                'Le processus PHP lancé ne doit pas hériter du verrou que la tâche va reprendre');
             if (self::$failRun) throw new \RuntimeException('Échec du lancement de la tâche Jeedom.');
         }
-        public function remove($halt = true) {}
+        public static function searchClassAndFunction($class, $function) {
+            return array_filter(self::$tasks, static function ($task) use ($class, $function) {
+                return !$task->removed && $task->class === $class && $task->function === $function;
+            });
+        }
+        public function remove($halt = true) {
+            if ($this->failRemove) throw new \RuntimeException('Impossible d’arrêter la tâche de test.');
+            $this->removed = true;
+            $this->halted = $halt;
+        }
     }
 
     class cmd {
@@ -1034,6 +1057,7 @@ namespace Jeedom\Kraken {
             fclose($taxLock);
         }
         $jobRequests = [];
+        expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'La consultation initiale sans bilan ne lance aucune tâche');
         $GLOBALS['reply'] = static function ($url) use (&$jobRequests): string {
             $jobRequests[] = $url;
             $joined = \kraken::startAnnualTaxReportJob('5', true);
@@ -1045,6 +1069,9 @@ namespace Jeedom\Kraken {
         expect([], $jobRequests, 'Aucun appel Kraken dans la requête HTTP de lancement');
         expect($queued['jobId'], \kraken::startAnnualTaxReportJob('5', true)['jobId'], 'Les doubles demandes partagent le même identifiant');
         expect(1, count(\cron::$tasks), 'Une seule tâche Jeedom est créée pour les demandes concurrentes');
+        expect([
+            'jobId' => $queued['jobId'], 'exclusive' => true, 'status' => 'pending',
+        ], \kraken::getAnnualTaxReportJob('5', '', false), 'La consultation initiale signale le travail sans exposer de montants ni confirmer le périmètre');
         try {
             \kraken::startAnnualTaxReportJob('5', false);
             throw new \LogicException('Un autre périmètre ne doit pas réutiliser les montants fiscaux confirmés.');
@@ -1056,6 +1083,7 @@ namespace Jeedom\Kraken {
         expect('done', $finished['status'], 'Le panneau récupère le résultat du travail en arrière-plan : ' . ($finished['error'] ?? ''));
         expect(100.0, array_sum(array_column($finished['report']['years'], 'deposits')), 'Le résultat conservé contient le bilan calculé');
         expect($finished, \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true), 'Une lecture répétée du résultat ne déclenche aucun calcul');
+        expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'Un bilan terminé n’est pas confondu avec un travail en cours au chargement');
         \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
         expect(1, count($jobRequests), 'Un lancement répété du même worker ne relit pas le registre');
         try {
@@ -1098,6 +1126,43 @@ namespace Jeedom\Kraken {
         } finally {
             \cron::$failRun = false;
         }
+        require_once __DIR__ . '/../plugin_info/install.php';
+        $otherPluginTask = new \cron();
+        $otherPluginTask->setClass('otherPlugin');
+        $otherPluginTask->setFunction('runAnnualTaxReportJob');
+        $otherPluginTask->save();
+        $otherKrakenTask = new \cron();
+        $otherKrakenTask->setClass('kraken');
+        $otherKrakenTask->setFunction('otherFunction');
+        $otherKrakenTask->save();
+        \cache::$values['kraken::taxReportJob::2'] = $finished;
+        foreach (['kraken_install', 'kraken_update', 'kraken_remove'] as $hook) {
+            $interrupted = \kraken::startAnnualTaxReportJob('5', true);
+            $task = \cron::$tasks[count(\cron::$tasks) - 1];
+            if ($hook === 'kraken_update') {
+                \cache::$values['kraken::taxReportJob::5']['status'] = 'running';
+            }
+            $hook();
+            expect(true, $task->removed && $task->halted, 'Le hook ' . $hook . ' arrête la tâche avant de la supprimer');
+            expect('error', \kraken::getAnnualTaxReportJob('5', $interrupted['jobId'], true)['status'],
+                'Le suivi ne reste pas bloqué après ' . $hook);
+            expect(false, $otherPluginTask->removed || $otherKrakenTask->removed, 'Le nettoyage reste limité aux tâches fiscales Kraken');
+            expect($finished, \cache::$values['kraken::taxReportJob::2'], 'Un bilan terminé reste récupérable après le nettoyage');
+            $hook();
+        }
+        \kraken::startAnnualTaxReportJob('5', true);
+        $task = \cron::$tasks[count(\cron::$tasks) - 1];
+        $task->failRemove = true;
+        try {
+            \kraken_update();
+            throw new \LogicException('Une tâche impossible à arrêter doit faire échouer le nettoyage.');
+        } catch (\RuntimeException $e) {
+            expect('Impossible d’arrêter la tâche de test.', $e->getMessage(), 'Le hook ne masque pas un arrêt en échec');
+            expect('pending', \cache::$values['kraken::taxReportJob::5']['status'], 'Un arrêt en échec ne prétend pas avoir nettoyé le suivi');
+        } finally {
+            $task->failRemove = false;
+            \kraken_update();
+        }
     } finally {
         if (is_file($nonceFile)) {
             unlink($nonceFile);
@@ -1107,6 +1172,9 @@ namespace Jeedom\Kraken {
         }
         if (is_file(\jeedom::$tmpFolder . '/tax-job-5.lock')) {
             unlink(\jeedom::$tmpFolder . '/tax-job-5.lock');
+        }
+        if (is_file(\jeedom::$tmpFolder . '/tax-job-2.lock')) {
+            unlink(\jeedom::$tmpFolder . '/tax-job-2.lock');
         }
         rmdir(\jeedom::$tmpFolder);
     }

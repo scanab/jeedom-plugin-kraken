@@ -174,6 +174,7 @@ $escape = static function (string $text): string {
     <section id="krakenPanelTax" class="tab-pane" role="tabpanel"
              data-loading="{{Lecture du registre et recherche des cours historiques…}}"
              data-following="{{Calcul fiscal en arrière-plan : attente du résultat. Le suivi ne relance pas le calcul.}}"
+             data-other-scope="{{Un calcul est en cours avec une autre confirmation du périmètre fiscal. Sélectionnez les mêmes paramètres pour le suivre.}}"
              data-as-of="{{Bilan calculé au}}"
              data-error="{{Impossible de calculer le bilan fiscal Kraken.}}"
              data-provisional="{{Provisoire}}"
@@ -200,7 +201,7 @@ $escape = static function (string $text): string {
             <a href="https://www.impots.gouv.fr/formulaire/2086/declaration-des-plus-ou-moins-values-de-cessions-dactifs-numeriques">{{Formulaire 2086 et notice}}</a>.
             {{Un compte détenu auprès d’une entité étrangère se déclare séparément, même sans vente.}}
             <a href="https://www.impots.gouv.fr/formulaire/3916/declaration-par-un-resident-dun-compte-letranger-ou-dun-contrat-de-capitalisation-o">{{Formulaire 3916-bis}}</a>.</p>
-        <p>{{Le calcul s’exécute en arrière-plan. Le panneau interroge uniquement son état et affiche le résultat dès qu’il est disponible. En cas de perte de connexion ou de rechargement, recliquez avec les mêmes paramètres pour reprendre le suivi. Le résultat est conservé temporairement dans le cache Jeedom pendant une heure.}}</p>
+        <p>{{Le calcul s’exécute en arrière-plan. Au chargement, le panneau reprend automatiquement un suivi compatible avec les paramètres sélectionnés, sans lancer de calcul. En cas de perte de connexion, recliquez avec les mêmes paramètres pour reprendre le suivi. Le résultat est conservé temporairement dans le cache Jeedom pendant une heure. L’activation, la mise à jour et la désactivation du plugin arrêtent ses calculs fiscaux en cours.}}</p>
         <h4>{{Limites du calcul}}</h4>
         <ul>
             <li>{{Sont couverts les achats Spot payés en euros (frais d’achat compris), les ventes Spot contre euros, y compris les opérations instantanées à deux écritures appariées, et les échanges crypto-crypto sans soulte ni frais. Les transferts de crypto, paiements, autres devises, marge, dérivés, Earn et récompenses ne sont pas traités.}}</li>

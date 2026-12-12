@@ -472,7 +472,7 @@ class kraken extends eqLogic
     public static function startAnnualTaxReportJob($walletId, bool $exclusive): array
     {
         $wallet = self::findSourceWallet($walletId, null, true);
-        return self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($wallet, $exclusive): array {
+        [$job, $task] = self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($wallet, $exclusive): array {
             $job = cache::byKey($key)->getValue(null);
             if (is_array($job)) {
                 $job = self::expireTaxReportJob($key, $job);
@@ -482,7 +482,7 @@ class kraken extends eqLogic
                     throw new RuntimeException(__('Un bilan est en cours avec une autre confirmation du périmètre fiscal. Attendez sa fin ou utilisez les mêmes paramètres pour le suivre.', __FILE__));
                 }
                 log::add('kraken', 'debug', __('Bilan fiscal : la demande rejoint le calcul en arrière-plan, sans le redémarrer.', __FILE__));
-                return $job;
+                return [$job, null];
             }
             if (config::byKey('enableCron', 'core', 1) == 0) {
                 throw new RuntimeException(__('Activez les tâches cron Jeedom pour calculer le bilan fiscal en arrière-plan.', __FILE__));
@@ -504,7 +504,6 @@ class kraken extends eqLogic
                 $task->setTimeout((int) ceil(self::TAX_REPORT_TIMEOUT / 60) + 1);
                 $task->setSchedule(cron::convertDateToCron(time() + 60));
                 $task->save();
-                $task->run();
             } catch (Throwable $e) {
                 $job['status'] = 'error';
                 $job['error'] = $e->getMessage();
@@ -514,20 +513,75 @@ class kraken extends eqLogic
                 }
                 throw $e;
             }
-            return $job;
+            return [$job, $task];
         });
+        if ($task !== null) {
+            try {
+                log::add('kraken', 'debug', sprintf(
+                    __('Bilan fiscal : lancement de la tâche Jeedom #%d en arrière-plan.', __FILE__),
+                    $task->getId()
+                ));
+                $task->run();
+            } catch (Throwable $e) {
+                $job['status'] = 'error';
+                $job['error'] = $e->getMessage();
+                self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($job): void {
+                    $current = cache::byKey($key)->getValue(null);
+                    if (is_array($current) && $current['jobId'] === $job['jobId']) {
+                        self::saveTaxReportJob($key, $job);
+                    }
+                });
+                $task->remove(false);
+                throw $e;
+            }
+        }
+        return $job;
     }
 
-    public static function getAnnualTaxReportJob($walletId, string $jobId, bool $exclusive): array
+    public static function getAnnualTaxReportJob($walletId, string $jobId, bool $exclusive): ?array
     {
         $wallet = self::findSourceWallet($walletId, null, true);
-        return self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($jobId, $exclusive): array {
+        return self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($jobId, $exclusive): ?array {
             $job = cache::byKey($key)->getValue(null);
+            if ($jobId === '') {
+                if (!is_array($job)) {
+                    return null;
+                }
+                $job = self::expireTaxReportJob($key, $job);
+                return in_array($job['status'], ['pending', 'running'], true)
+                    ? array_intersect_key($job, array_flip(['jobId', 'exclusive', 'status']))
+                    : null;
+            }
             if (!is_array($job) || $job['jobId'] !== $jobId || $job['exclusive'] !== $exclusive) {
                 throw new RuntimeException(__('Ce bilan fiscal n’est plus disponible. Relancez une demande depuis le panneau.', __FILE__), 410);
             }
             return self::expireTaxReportJob($key, $job);
         });
+    }
+
+    public static function stopAnnualTaxReportJobs(): void
+    {
+        foreach (cron::searchClassAndFunction('kraken', 'runAnnualTaxReportJob') as $task) {
+            log::add('kraken', 'debug', sprintf(
+                __('Bilan fiscal : arrêt et suppression de la tâche Jeedom #%d lors du changement d’état du plugin.', __FILE__),
+                $task->getId()
+            ));
+            $task->remove();
+        }
+        foreach (self::byType('kraken') as $wallet) {
+            if (!$wallet->isWallet()) {
+                continue;
+            }
+            self::withTaxReportJobLock($wallet->getId(), static function (string $key): void {
+                $job = cache::byKey($key)->getValue(null);
+                if (!is_array($job) || !in_array($job['status'], ['pending', 'running'], true)) {
+                    return;
+                }
+                $job['status'] = 'error';
+                $job['error'] = __('Le calcul fiscal a été arrêté lors de l’activation, de la mise à jour ou de la désactivation du plugin. Relancez le bilan.', __FILE__);
+                self::saveTaxReportJob($key, $job);
+            });
+        }
     }
 
     public static function runAnnualTaxReportJob(array $options): void

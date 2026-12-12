@@ -122,7 +122,7 @@ function renderTax(storage = new Map()) {
     '[data-tax-details]': { replaceChildren() {} }
   }
   const tax = {
-    dataset: { loading: 'loading', following: 'following', error: 'failed', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
+    dataset: { loading: 'loading', following: 'following', otherScope: 'other scope', error: 'failed', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
     querySelector: selector => elements[selector]
   }
   const panel = {
@@ -171,15 +171,16 @@ test('fiscal polling keeps progress visible and displays the completed backgroun
   const ui = renderTax()
   const { elements, callbacks, requests, submit, button } = ui
   const progress = elements['[data-tax-progress]']
-  assert.equal(requests.length, 0)
+  assert.deepEqual(requests, [{ action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0' }])
   assert.equal(progress.hidden, true)
+  await ui.reply(null)
   const first = submit()
   assert.equal(progress.hidden, false)
   assert.equal(elements['#krakenTaxWallet'].disabled, true)
   assert.equal(elements['#krakenTaxExclusive'].disabled, true)
   await submit()
   callbacks.change()
-  assert.equal(requests.length, 1)
+  assert.equal(requests.length, 2)
   assert.equal(progress.hidden, false)
   await ui.reply({ jobId: 'job1', status: 'pending' })
   assert.equal(progress.hidden, false)
@@ -191,6 +192,7 @@ test('fiscal polling keeps progress visible and displays the completed backgroun
   await ui.reply({ jobId: 'job1', status: 'done', report: taxReport })
   await first
   assert.deepEqual(requests, [
+    { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0' },
     { action: 'startAnnualTaxReport', walletId: '5', exclusive: '0' },
     { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0', jobId: 'job1' },
     { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0', jobId: 'job1' }
@@ -206,11 +208,12 @@ test('fiscal polling keeps progress visible and displays the completed backgroun
   assert.equal(ui.storage.size, 0)
   callbacks.change()
   assert.equal(elements['[data-tax-results]'].hidden, true)
-
+  await ui.reply(null)
 })
 
 test('a failed status request can resume the same completed job instead of starting another calculation', async () => {
   const ui = renderTax()
+  await ui.reply(null)
   const first = ui.submit()
   await ui.reply({ jobId: 'job1', status: 'running' })
   await ui.tick()
@@ -229,22 +232,23 @@ test('a failed status request can resume the same completed job instead of start
 
 test('reloading the panel preserves the background job identifier and recovers its report', async () => {
   const ui = renderTax()
+  await ui.reply(null)
   const first = ui.submit()
   await ui.reply({ jobId: 'job1', status: 'running' })
   ui.panel.isConnected = false
   await ui.tick()
   await first
   const reloaded = renderTax(ui.storage)
-  const recovery = reloaded.submit()
   assert.equal(reloaded.requests[0].action, 'getAnnualTaxReportStatus')
+  assert.equal(reloaded.requests[0].jobId, 'job1')
   await reloaded.reply({ jobId: 'job1', status: 'done', report: taxReport })
-  await recovery
   assert.equal(reloaded.elements['[data-tax-results]'].hidden, false)
   assert.equal(reloaded.requests.length, 1)
 })
 
 test('background errors are displayed and clear the identifier so an explicit retry can start a new job', async () => {
   const ui = renderTax()
+  await ui.reply(null)
   const first = ui.submit()
   await ui.reply({ jobId: 'job1', status: 'error', error: 'Kraken refused the ledger permission' })
   await first
@@ -252,4 +256,53 @@ test('background errors are displayed and clear the identifier so an explicit re
   assert.equal(ui.storage.size, 0)
   assert.equal(ui.elements['[data-tax-results]'].hidden, true)
   assert.equal(ui.button.disabled, false)
+})
+
+test('loading a panel follows an existing compatible calculation and shows progress without launching a job', async () => {
+  const ui = renderTax()
+  await ui.reply({ jobId: 'job1', status: 'running', exclusive: false })
+  assert.equal(ui.elements['[data-tax-progress]'].hidden, false)
+  assert.equal(ui.button.disabled, true)
+  await ui.tick()
+  await ui.reply({ jobId: 'job1', status: 'done', report: taxReport })
+  assert.equal(ui.elements['[data-tax-results]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-progress]'].hidden, true)
+  assert.ok(ui.requests.every(request => request.action === 'getAnnualTaxReportStatus'))
+})
+
+test('an existing calculation with another scope shows progress without confirming the scope or exposing its report', async () => {
+  const ui = renderTax()
+  await ui.reply({ jobId: 'job1', status: 'running', exclusive: true })
+  assert.equal(ui.elements['[data-tax-progress]'].hidden, false)
+  assert.equal(ui.elements['#krakenTaxExclusive'].checked, false)
+  assert.equal(ui.elements['#krakenTaxExclusive'].disabled, undefined)
+  assert.equal(ui.elements['[data-tax-status]'].textContent, 'other scope')
+  assert.equal(ui.elements['[data-tax-results]'].hidden, true)
+  await ui.tick()
+  await ui.reply(null)
+  assert.equal(ui.elements['[data-tax-progress]'].hidden, true)
+  assert.ok(ui.requests.every(request => request.action === 'getAnnualTaxReportStatus' && !request.jobId))
+})
+
+test('an expired saved job reports the error on load without starting another calculation automatically', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'expired']]))
+  ui.respond.shift()({ ok: true, json: async () => ({ state: 'error', result: 'expired job', code: 410 }) })
+  await settled()
+  assert.equal(ui.elements['[data-tax-status]'].textContent, 'expired job')
+  assert.equal(ui.storage.size, 0)
+  assert.equal(ui.requests.length, 1)
+  assert.equal(ui.elements['[data-tax-progress]'].hidden, true)
+})
+
+test('changing wallets checks the new wallet and stops observing the previous mismatched job', async () => {
+  const ui = renderTax()
+  await ui.reply({ jobId: 'job1', status: 'running', exclusive: true })
+  ui.elements['#krakenTaxWallet'].value = '6'
+  ui.callbacks.change()
+  assert.equal(ui.requests.at(-1).walletId, '6')
+  await ui.reply(null)
+  await ui.tick()
+  assert.equal(ui.requests.length, 2)
+  assert.equal(ui.elements['[data-tax-progress]'].hidden, true)
+  assert.ok(ui.requests.every(request => request.action === 'getAnnualTaxReportStatus'))
 })
