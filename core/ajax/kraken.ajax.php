@@ -33,5 +33,8 @@ try {
     require_once __DIR__ . '/../class/krakenCurrencyNames.class.php';
     ajax::success(CurrencyNames::describe($symbols));
 } catch (Exception $e) {
+    if (($action ?? null) === 'getAnnualTaxReport') {
+        log::add('kraken', 'debug', __('Bilan fiscal : calcul interrompu. Le motif est affiché dans le panneau.', __FILE__));
+    }
     ajax::error(displayException($e), $e->getCode());
 }

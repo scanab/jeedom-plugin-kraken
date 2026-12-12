@@ -134,9 +134,13 @@ namespace {
 
     class log {
         public static $messages = [];
+        public static $onMessage;
 
         public static function add($plugin, $level, $message) {
             self::$messages[] = [$plugin, $level, $message];
+            if (self::$onMessage !== null) {
+                (self::$onMessage)($message);
+            }
         }
     }
 }
@@ -916,6 +920,7 @@ namespace Jeedom\Kraken {
         \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet, 6 => $allocation];
 
         expect(1, file_put_contents($nonceFile, '0'), 'Réinitialisation du nonce de test');
+        \log::$messages = [];
         $pageRequests = [];
         $GLOBALS['reply'] = static function ($url) use (&$pageRequests): string {
             expect('https://api.kraken.com/0/private/Ledgers', $url, 'Bilan lu dans le registre privé');
@@ -932,10 +937,34 @@ namespace Jeedom\Kraken {
                 'ledger' => $ledger, 'cursor' => $second ? new \stdClass() : ['next' => 'next+page='],
             ]], JSON_THROW_ON_ERROR);
         };
-        $report = \kraken::getAnnualTaxReport('5', true);
+        $lock = fopen($nonceFile, 'c+');
+        if ($lock === false) {
+            throw new \RuntimeException('Impossible d’ouvrir le verrou de test du bilan fiscal.');
+        }
+        try {
+            expect(true, flock($lock, LOCK_EX | LOCK_NB), 'Une autre actualisation détient le verrou au démarrage du bilan');
+            \log::$onMessage = static function (string $message) use ($lock): void {
+                if (strpos($message, 'Bilan fiscal : actualisation Kraken en cours') === 0) {
+                    flock($lock, LOCK_UN);
+                }
+            };
+            $report = \kraken::getAnnualTaxReport('5', true);
+        } finally {
+            \log::$onMessage = null;
+            fclose($lock);
+        }
         expect(100.0, array_sum(array_column($report['years'], 'deposits')), 'Les deux pages du registre alimentent le bilan');
         expect('next+page=', $pageRequests[1]['cursor'], 'Le curseur Kraken est transmis intact');
         expect(true, $pageRequests[1]['nonce'] > $pageRequests[0]['nonce'], 'Un nouveau nonce est signé à chaque page');
+        $debugMessages = array_column(\log::$messages, 2);
+        expect(['debug'], array_values(array_unique(array_column(\log::$messages, 1))), 'Le suivi du bilan reste au niveau Debug');
+        expect([
+            'Bilan fiscal : actualisation Kraken en cours, nouvelle tentative de la page 1 dans 1 s.',
+            'Bilan fiscal : page 1 lue, écritures cumulées : 1.',
+            'Bilan fiscal : page 2 lue, écritures cumulées : 2.',
+        ], array_slice($debugMessages, 1, 3), 'Le bilan signale l’attente, reprend dès que le verrou se libère et journalise chaque page lue');
+        expect(true, strpos($debugMessages[count($debugMessages) - 1], 'Bilan fiscal : calcul terminé') === 0,
+            'La fin du bilan est signalée après le calcul');
     } finally {
         if (is_file($nonceFile)) {
             unlink($nonceFile);

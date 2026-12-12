@@ -154,6 +154,7 @@ final class Api
             if ($e->getCode() !== self::RATE_LIMITED) {
                 throw $e;
             }
+            \log::add('kraken', 'debug', __('Bilan fiscal : limite Kraken sur les cours, nouvelle tentative dans 5 s.', __FILE__));
             sleep(5);
             $result = self::request('/0/public/Trades?' . http_build_query([
                 'pair' => $pair, 'since' => $since, 'count' => 1000,
