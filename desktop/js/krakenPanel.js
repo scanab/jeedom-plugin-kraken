@@ -15,6 +15,7 @@
       const results = tax.querySelector('[data-tax-results]')
       const years = tax.querySelector('[data-tax-years]')
       const openingBasis = tax.querySelector('[data-tax-opening-basis]')
+      const marginNote = tax.querySelector('[data-tax-margin]')
       const portfolio = tax.querySelector('[data-tax-portfolio]')
       const cryptoTransfers = tax.querySelector('[data-tax-crypto-transfers]')
       const transferRows = tax.querySelector('[data-tax-crypto-transfers-rows]')
@@ -123,6 +124,7 @@
           years.replaceChildren()
           openingBasis.hidden = !report.openingBasisReason
           openingBasis.textContent = openingBasis.hidden ? '' : `${tax.dataset.openingBasis} — ${report.openingBasisReason}`
+          marginNote.hidden = report.marginReconciled !== true
           portfolio.replaceChildren()
           details.replaceChildren()
           transferRows.replaceChildren()

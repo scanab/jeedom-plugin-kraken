@@ -119,6 +119,7 @@ function renderTax(storage = new Map()) {
     '[data-tax-results]': { hidden: true },
     '[data-tax-years]': rows(),
     '[data-tax-opening-basis]': { hidden: true },
+    '[data-tax-margin]': { hidden: true },
     '[data-tax-portfolio]': rows(),
     '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
     '[data-tax-crypto-transfers-rows]': rows(),
@@ -267,6 +268,12 @@ test('an opening basis blocker is shown once without hiding the absence of ident
   assert.equal(ui.elements['[data-tax-opening-basis]'].textContent, 'opening basis — unsupported margin')
   assert.deepEqual(ui.elements['[data-tax-years]'].values.map(row => row.at(-1).textContent),
     ['no EUR sales', 'no EUR sales — later blocker'])
+})
+
+test('a successfully reconciled margin report displays its calculation caveat', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, marginReconciled: true } })
+  assert.equal(ui.elements['[data-tax-margin]'].hidden, false)
 })
 
 test('crypto transfers appear separately with quantities and fees in the asset unit', async () => {

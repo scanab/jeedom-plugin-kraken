@@ -239,4 +239,117 @@ $unreconciled = TaxReport::summarize($unsupportedTrade, $openingReportDate, true
 expect([null, true], [$unreconciled['value'], strpos($unreconciled['valueReason'] ?? '', 'Soldes du registre non réconciliés') === 0],
     'Une divergence de solde ne doit pas produire de valorisation');
 
+$marginOpenTime = (new DateTimeImmutable('2018-04-27T10:00:00Z'))->getTimestamp();
+$marginOpenLedger = movement('2018-04-27T10:00:00Z', 'M-OPEN', 'margin', 'ZEUR', '0', '119.9', '0.1');
+$marginOpen = (object) [
+    'time' => (string) $marginOpenTime, 'type' => 'buy', 'pair' => 'XXBTZEUR',
+    'vol' => '0.5', 'cost' => '50', 'fee' => '0.05', 'margin' => '20',
+    'ledgers' => ['M-OPEN'],
+];
+$marginPairAssets = ['XXBTZEUR' => ['base' => 'XXBT', 'quote' => 'ZEUR']];
+$marginLedger = array_merge(array_reverse($oldMovements), ['M-OPEN' => $marginOpenLedger]);
+$marginReport = TaxReport::summarize($marginLedger, $openingReportDate, true, $price, null,
+    ['OPEN' => $marginOpen], $marginPairAssets);
+expect([true, null, 305.05, 1500.0], [
+    $marginReport['marginReconciled'], $marginReport['openingBasisReason'],
+    $marginReport['years'][0]['basis'], $marginReport['years'][1]['value'],
+], 'Un achat long sur marge apparié ajoute le coût Spot au capital 2019 et à la valeur du portefeuille');
+
+$marginCloseLedger = movement('2019-01-02T10:00:00Z', 'M-CLOSE', 'margin', 'ZEUR', '40', '159.89', '0.01');
+$marginClose = (object) [
+    'time' => (string) (new DateTimeImmutable('2019-01-02T10:00:00Z'))->getTimestamp(),
+    'type' => 'sell', 'pair' => 'XXBTZEUR', 'vol' => '0.25', 'cost' => '90',
+    'fee' => '0.09', 'margin' => '10', 'postxid' => 'OPEN', 'ledgers' => ['M-CLOSE'],
+];
+$marginReport = TaxReport::summarize(
+    array_merge(array_reverse($oldMovements), [
+        'M-OPEN' => $marginOpenLedger, 'M-CLOSE' => $marginCloseLedger,
+    ]),
+    $openingReportDate,
+    true,
+    $price,
+    null,
+    ['OPEN' => $marginOpen, 'CLOSE' => $marginClose],
+    $marginPairAssets
+);
+expect([true, 'exempt', 89.91, 0.09, 305.05, 50.84166666666667], [
+    $marginReport['marginReconciled'], $marginReport['years'][0]['status'],
+    $marginReport['years'][0]['proceeds'], $marginReport['years'][0]['fees'],
+    $marginReport['years'][0]['sales'][0]['basis'], $marginReport['years'][0]['sales'][0]['recovered'],
+], 'Une clôture longue en EUR utilise le prix brut d’exécution et non le P/L net du registre');
+expect(1250.0, $marginReport['years'][0]['value'],
+    'La quantité restante d’une position longue partiellement clôturée reste dans le portefeuille valorisé');
+
+$shortMarginTrade = clone $marginOpen;
+$shortMarginTrade->type = 'sell';
+$shortReport = TaxReport::summarize(
+    array_merge(array_reverse($oldMovements), ['M-OPEN' => $marginOpenLedger]),
+    $openingReportDate,
+    true,
+    $price,
+    null,
+    ['SHORT' => $shortMarginTrade],
+    $marginPairAssets
+);
+expect([false, 'incomplete'], [$shortReport['marginReconciled'], $shortReport['years'][0]['status']],
+    'Une position courte sur marge non rapprochée reste bloquante');
+
+$missingLinkTrade = clone $marginOpen;
+$missingLinkTrade->ledgers = ['MISSING-LEDGER'];
+$missingLinkReport = TaxReport::summarize(
+    array_merge(array_reverse($oldMovements), ['M-OPEN' => $marginOpenLedger]),
+    $openingReportDate,
+    true,
+    $price,
+    null,
+    ['OPEN' => $missingLinkTrade],
+    $marginPairAssets
+);
+expect([false, 'incomplete'], [$missingLinkReport['marginReconciled'], $missingLinkReport['years'][0]['status']],
+    'Une exécution sans lien complet vers les écritures reste bloquante');
+
+$nonEuroMarginReport = TaxReport::summarize(
+    array_merge(array_reverse($oldMovements), ['M-OPEN' => $marginOpenLedger]),
+    $openingReportDate,
+    true,
+    $price,
+    null,
+    ['OPEN' => $marginOpen],
+    ['XXBTUSD' => ['base' => 'XXBT', 'quote' => 'ZUSD']]
+);
+expect([false, 'incomplete'], [$nonEuroMarginReport['marginReconciled'], $nonEuroMarginReport['years'][0]['status']],
+    'Une paire de marge hors EUR ne reçoit pas une conversion implicite');
+
+$partialMarginLedger = [
+    'D' => movement('2018-01-01T10:00:00Z', 'D', 'deposit', 'ZEUR', '100', '100'),
+    'M-OPEN' => movement('2018-03-01T10:00:00Z', 'M-OPEN', 'margin', 'ZEUR', '0', '99.99', '0.01'),
+    'M-CLOSE' => movement('2018-03-02T10:00:00Z', 'M-CLOSE', 'margin', 'ZEUR', '5', '104.97', '0.02'),
+];
+$partialMarginTrades = [
+    'OPEN' => (object) [
+        'time' => (string) (new DateTimeImmutable('2018-03-01T10:00:00Z'))->getTimestamp(),
+        'type' => 'buy', 'pair' => 'XXBTZEUR', 'vol' => '0.5', 'cost' => '50',
+        'fee' => '0.05', 'margin' => '20', 'ledgers' => ['M-OPEN'],
+    ],
+    'CLOSE' => (object) [
+        'time' => (string) (new DateTimeImmutable('2018-03-02T10:00:00Z'))->getTimestamp(),
+        'type' => 'sell', 'pair' => 'XXBTZEUR', 'vol' => '0.25', 'cost' => '20',
+        'fee' => '0.02', 'margin' => '10', 'postxid' => 'OPEN', 'ledgers' => ['M-CLOSE'],
+    ],
+];
+$partialMarginReport = TaxReport::summarize(
+    $partialMarginLedger,
+    $openingReportDate,
+    true,
+    $price,
+    null,
+    $partialMarginTrades,
+    $marginPairAssets
+);
+expect([true, null, 'noSales', 25.025, 250.0], [
+    $partialMarginReport['marginReconciled'], $partialMarginReport['openingBasisReason'],
+    $partialMarginReport['years'][0]['status'], $partialMarginReport['years'][0]['basis'],
+    $partialMarginReport['years'][1]['value'],
+], 'Une clôture partielle avant 2019 réduit le coût reporté et conserve la quantité virtuelle restante');
+
 echo "Bilan fiscal : OK\n";

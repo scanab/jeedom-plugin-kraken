@@ -18,7 +18,15 @@ final class TaxReport
      * @param callable(string, float): ?float $quote
      * @param (callable(string): void)|null $onDiagnostic
      */
-    public static function summarize(array $ledger, DateTimeImmutable $asOf, bool $exclusive, callable $quote, ?callable $onDiagnostic = null): array
+    public static function summarize(
+        array $ledger,
+        DateTimeImmutable $asOf,
+        bool $exclusive,
+        callable $quote,
+        ?callable $onDiagnostic = null,
+        array $marginTrades = [],
+        array $tradePairAssets = []
+    ): array
     {
         $paris = new DateTimeZone('Europe/Paris');
         $asOf = $asOf->setTimezone($paris);
@@ -26,17 +34,26 @@ final class TaxReport
         $currentYear = (int) $asOf->format('Y');
         $firstYear = $currentYear;
         $groups = [];
-        foreach (array_reverse($ledger) as $entry) {
+        $normalizedLedger = [];
+        foreach (array_reverse($ledger, true) as $ledgerId => $entry) {
             $entry = self::validate($entry);
             if ($entry->time > $cutoff) {
                 continue;
             }
+            $entry->_ledgerId = (string) $ledgerId;
+            $normalizedLedger[(string) $ledgerId] = $entry;
             $exchange = in_array($entry->type, self::EXCHANGE_TYPES, true);
             if ($exchange) {
                 $groups['trade:' . $entry->refid][] = $entry;
             } else {
-                $groups[] = [$entry];
+                $groups['ledger:' . $ledgerId] = [$entry];
             }
+        }
+        [$marginGroups, $coveredLedgerIds] = self::marginTradeGroups($normalizedLedger, $marginTrades, $tradePairAssets, $cutoff);
+        foreach ($marginGroups as $id => $group) {
+            $groups['margin:' . $id] = array_map(static function (stdClass $entry): stdClass {
+                return self::validate($entry);
+            }, $group);
         }
         uasort($groups, static function (array $a, array $b): int { return $a[0]->time <=> $b[0]->time; });
         $byYear = [];
@@ -50,6 +67,7 @@ final class TaxReport
         $balances = [];
         $basis = 0.0;
         $openingCosts = [];
+        $marginHoldings = [];
         $openingBasisReason = null;
         $historyProblem = null;
         $balanceProblem = null;
@@ -80,16 +98,26 @@ final class TaxReport
             foreach ($byYear[$year] ?? [] as [$date, $group]) {
                 $time = (float) $group[0]->time;
                 $after = $balances;
-                foreach ($group as $entry) {
-                    $before = ($after[$entry->asset] ?? 0.0) + $entry->amount - $entry->fee;
-                    if ($entry->balance < 0 || abs($before - $entry->balance) > max(1e-10, abs($entry->balance) * 1e-14)) {
-                        $balanceProblem = $balanceProblem ?? __('Soldes du registre non réconciliés', __FILE__) . ' (' . $entry->asset . ', ' . $date->format('d/m/Y') . ')';
-                        $historyProblem = $historyProblem ?? $balanceProblem;
+                $marginSynthetic = (bool) ($group[0]->_marginSynthetic ?? false);
+                if (!$marginSynthetic) {
+                    foreach ($group as $entry) {
+                        $before = ($after[$entry->asset] ?? 0.0) + $entry->amount - $entry->fee;
+                        if ($entry->balance < 0 || abs($before - $entry->balance) > max(1e-10, abs($entry->balance) * 1e-14)) {
+                            $balanceProblem = $balanceProblem ?? __('Soldes du registre non réconciliés', __FILE__) . ' (' . $entry->asset . ', ' . $date->format('d/m/Y') . ')';
+                            $historyProblem = $historyProblem ?? $balanceProblem;
+                        }
+                        $after[$entry->asset] = $entry->balance;
                     }
-                    $after[$entry->asset] = $entry->balance;
                 }
 
-                $first = $group[0];
+                $taxGroup = array_values(array_filter($group, static function (stdClass $entry) use ($coveredLedgerIds): bool {
+                    return !isset($coveredLedgerIds[$entry->_ledgerId ?? '']);
+                }));
+                if ($taxGroup === []) {
+                    $balances = $after;
+                    continue;
+                }
+                $first = $taxGroup[0];
                 if ($first->aclass === 'currency' && !self::isEuro($first)
                     && !in_array(ltrim($first->asset, 'Z'), self::OTHER_FIAT, true)
                     && (($first->type === 'deposit' && $first->amount > 0) || ($first->type === 'withdrawal' && $first->amount < 0))) {
@@ -97,7 +125,7 @@ final class TaxReport
                         'asset' => $first->asset, 'amount' => abs($first->amount), 'fee' => $first->fee];
                 }
                 $rejection = '';
-                if (count($group) === 1 && self::isEuro($first) && in_array($first->type, ['deposit', 'withdrawal'], true)) {
+                if (count($taxGroup) === 1 && self::isEuro($first) && in_array($first->type, ['deposit', 'withdrawal'], true)) {
                     if ($first->type === 'deposit' && $first->amount > 0) {
                         $row['deposits'] += $first->amount;
                     } elseif ($first->type === 'withdrawal' && $first->amount < 0) {
@@ -105,7 +133,7 @@ final class TaxReport
                     } else {
                         $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                     }
-                } elseif (($exchange = self::exchange($group, $rejection)) !== null) {
+                } elseif (($exchange = self::exchange($taxGroup, $rejection)) !== null) {
                     [$out, $in] = $exchange;
                     if (self::isEuro($out)) {
                         $cost = -$out->amount + $out->fee;
@@ -126,35 +154,40 @@ final class TaxReport
                         $row['proceeds'] += $in->amount - $fee;
                         $row['fees'] += $fee;
                         if (!$fiscalYear) {
-                            if ($out->balance === 0.0) {
+                            $remaining = ($after[$out->asset] ?? 0.0) + ($marginHoldings[$out->asset] ?? 0.0)
+                                - (($marginSynthetic && (bool) ($out->_marginVirtual ?? false)) ? abs($out->amount) : 0.0);
+                            if ($remaining <= 1e-10) {
                                 unset($openingCosts[$out->asset]);
                             } elseif (isset($openingCosts[$out->asset])) {
-                                $remaining = &$openingCosts[$out->asset];
-                                $remaining['total'] = $remaining['unit'] === null ? null : $remaining['unit'] * $out->balance;
-                                unset($remaining);
+                                $openingCosts[$out->asset]['total'] = $openingCosts[$out->asset]['unit'] === null
+                                    ? null : $openingCosts[$out->asset]['unit'] * $remaining;
                             }
                             $balances = $after;
-                            continue;
-                        }
-                        $sale = ['date' => $date->format('d/m/Y H:i:s'), 'asset' => $out->asset, 'gross' => $in->amount,
-                            'fee' => $fee, 'net' => $in->amount - $fee, 'portfolio' => null, 'basis' => null,
-                            'recovered' => null, 'gain' => null];
-                        if ($exclusive && $historyProblem === null && $basisProblem === null) {
-                            $value = self::portfolioValue($balances, $time, $quote, [$out->asset => $price]);
-                            if ($value === null || $value < $in->amount - 1e-8 || $value <= 0 || $fee > $in->amount) {
-                                $basisProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
-                            } else {
-                                $sale['portfolio'] = $value;
-                                $sale['basis'] = $basis;
-                                // Le ratio sur le portefeuille utilise le prix avant frais.
-                                $sale['recovered'] = $basis * min(1.0, $in->amount / $value);
-                                $sale['gain'] = $sale['net'] - $sale['recovered'];
-                                $basis -= $sale['recovered'];
-                                $recovered += $sale['recovered'];
-                                $gain += $sale['gain'];
+                        } else {
+                            $sale = ['date' => $date->format('d/m/Y H:i:s'), 'asset' => $out->asset, 'gross' => $in->amount,
+                                'fee' => $fee, 'net' => $in->amount - $fee, 'portfolio' => null, 'basis' => null,
+                                'recovered' => null, 'gain' => null];
+                            if ($exclusive && $historyProblem === null && $basisProblem === null) {
+                                $valuationBalances = $balances;
+                                foreach ($marginHoldings as $asset => $amount) {
+                                    $valuationBalances[$asset] = ($valuationBalances[$asset] ?? 0.0) + $amount;
+                                }
+                                $value = self::portfolioValue($valuationBalances, $time, $quote, [$out->asset => $price]);
+                                if ($value === null || $value < $in->amount - 1e-8 || $value <= 0 || $fee > $in->amount) {
+                                    $basisProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
+                                } else {
+                                    $sale['portfolio'] = $value;
+                                    $sale['basis'] = $basis;
+                                    // Le ratio sur le portefeuille utilise le prix avant frais.
+                                    $sale['recovered'] = $basis * min(1.0, $in->amount / $value);
+                                    $sale['gain'] = $sale['net'] - $sale['recovered'];
+                                    $basis -= $sale['recovered'];
+                                    $recovered += $sale['recovered'];
+                                    $gain += $sale['gain'];
+                                }
                             }
+                            $row['sales'][] = $sale;
                         }
-                        $row['sales'][] = $sale;
                     } elseif (!$fiscalYear) {
                         $basisProblem = $basisProblem ?? __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                     }
@@ -162,6 +195,15 @@ final class TaxReport
                     $historyProblem = __('Opération non prise en charge', __FILE__) . ' (' . $first->type . ', ' . $date->format('d/m/Y') . ')';
                     if ($onDiagnostic !== null) {
                         $onDiagnostic(self::describeUnsupportedOperation($date, $rejection, $group));
+                    }
+                }
+                if ($marginSynthetic && (bool) ($group[0]->_marginVirtual ?? false)) {
+                    $asset = $group[0]->_marginBaseAsset;
+                    $quantity = (float) $group[0]->_marginVolume;
+                    $marginHoldings[$asset] = ($marginHoldings[$asset] ?? 0.0)
+                        + ($group[0]->_marginSide === 'buy' ? $quantity : -$quantity);
+                    if ($marginHoldings[$asset] <= 1e-10) {
+                        unset($marginHoldings[$asset]);
                     }
                 }
                 $balances = $after;
@@ -184,6 +226,9 @@ final class TaxReport
             }
             if ($balanceProblem === null) {
                 $snapshots[$year] = $balances;
+                foreach ($marginHoldings as $asset => $amount) {
+                    $snapshots[$year][$asset] = ($snapshots[$year][$asset] ?? 0.0) + $amount;
+                }
             } else {
                 $row['valueReason'] = $balanceProblem;
             }
@@ -210,7 +255,137 @@ final class TaxReport
         }
         return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true)),
             'openingBasisReason' => $openingBasisReason,
+            'marginReconciled' => $marginGroups !== [],
             'cryptoTransfers' => array_reverse($cryptoTransfers)];
+    }
+
+    /**
+     * Replace only margin executions whose complete ledger linkage and long position are known.
+     *
+     * @return array{array<string, array<int, stdClass>>, array<string, bool>}
+     */
+    private static function marginTradeGroups(array $ledger, array $trades, array $pairs, float $cutoff): array
+    {
+        $marginLedgerIds = [];
+        foreach ($ledger as $id => $entry) {
+            if ($entry->type === 'margin' || in_array($entry->subtype, ['margin', 'trademargin'], true)) {
+                $marginLedgerIds[$id] = true;
+            }
+        }
+        if ($marginLedgerIds === [] || $trades === []) {
+            return [[], []];
+        }
+
+        $ordered = [];
+        foreach ($trades as $id => $trade) {
+            if (!$trade instanceof stdClass || !is_string($id) || $id === '') {
+                return [[], []];
+            }
+            $time = $trade->time ?? null;
+            if (!is_numeric($time) || !is_finite((float) $time)) {
+                return [[], []];
+            }
+            if ((float) $time <= $cutoff && ((float) ($trade->margin ?? 0) > 0 || !empty($trade->postxid))) {
+                $ordered[$id] = $trade;
+            }
+        }
+        uasort($ordered, static function (stdClass $a, stdClass $b): int {
+            return (float) $a->time <=> (float) $b->time;
+        });
+
+        $openPositions = [];
+        $events = [];
+        $covered = [];
+        foreach ($ordered as $id => $trade) {
+            $time = (float) $trade->time;
+            $side = $trade->type ?? null;
+            $pair = $trade->pair ?? null;
+            $volume = $trade->vol ?? null;
+            $cost = $trade->cost ?? null;
+            $fee = $trade->fee ?? null;
+            $linkedLedgerIds = $trade->ledgers ?? null;
+            if (!in_array($side, ['buy', 'sell'], true) || !is_string($pair) || !isset($pairs[$pair])
+                || !is_array($linkedLedgerIds) || $linkedLedgerIds === []
+                || !self::isDecimal($volume) || !is_finite((float) $volume) || (float) $volume <= 0
+                || !self::isDecimal($cost) || !is_finite((float) $cost) || (float) $cost <= 0
+                || !self::isDecimal($fee) || !is_finite((float) $fee) || (float) $fee < 0) {
+                return [[], []];
+            }
+            $base = $pairs[$pair]['base'] ?? null;
+            $quote = $pairs[$pair]['quote'] ?? null;
+            if (!is_string($base) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/', $base)
+                || !is_string($quote) || !in_array($quote, ['EUR', 'ZEUR'], true)) {
+                return [[], []];
+            }
+
+            $linkedEntries = [];
+            foreach ($linkedLedgerIds as $ledgerId) {
+                if (!is_string($ledgerId) || !isset($ledger[$ledgerId]) || isset($covered[$ledgerId])) {
+                    return [[], []];
+                }
+                $covered[$ledgerId] = true;
+                $linkedEntries[] = $ledger[$ledgerId];
+            }
+
+            $positionId = $trade->postxid ?? null;
+            if ($positionId === null || $positionId === '') {
+                if ($side !== 'buy') {
+                    return [[], []];
+                }
+                $openPositions[$id] = ['asset' => $base, 'remaining' => (float) $volume];
+            } else {
+                if (!is_string($positionId) || !isset($openPositions[$positionId]) || $side !== 'sell'
+                    || $openPositions[$positionId]['asset'] !== $base
+                    || (float) $volume > $openPositions[$positionId]['remaining'] + 1e-10) {
+                    return [[], []];
+                }
+                $openPositions[$positionId]['remaining'] -= (float) $volume;
+            }
+
+            $baseLedgerAmount = 0.0;
+            foreach ($linkedEntries as $entry) {
+                if ($entry->asset === $base) {
+                    $baseLedgerAmount += $entry->amount;
+                }
+            }
+            $expectedBaseSign = $side === 'buy' ? 1 : -1;
+            if ($baseLedgerAmount !== 0.0 && $baseLedgerAmount * $expectedBaseSign <= 0) {
+                return [[], []];
+            }
+            if ($baseLedgerAmount !== 0.0
+                && abs(abs($baseLedgerAmount) - (float) $volume) > max(1e-8, (float) $volume * 1e-6)) {
+                return [[], []];
+            }
+            $virtual = $baseLedgerAmount === 0.0;
+
+            $refid = 'margin-fill-' . $id;
+            $quoteEntry = (object) [
+                'time' => (string) $time, 'refid' => $refid, 'type' => 'trade', 'subtype' => 'tradespot',
+                'aclass' => 'currency', 'asset' => $quote, 'amount' => ($side === 'buy' ? '-' : '') . (string) $cost,
+                'balance' => '0', 'fee' => (string) $fee,
+            ];
+            $baseEntry = (object) [
+                'time' => (string) $time, 'refid' => $refid, 'type' => 'trade', 'subtype' => 'tradespot',
+                'aclass' => 'currency', 'asset' => $base, 'amount' => ($side === 'buy' ? '' : '-') . (string) $volume,
+                'balance' => '0', 'fee' => '0',
+            ];
+            foreach ([$quoteEntry, $baseEntry] as $entry) {
+                $entry->_marginSynthetic = true;
+                $entry->_marginVirtual = $virtual;
+                $entry->_marginBaseAsset = $base;
+                $entry->_marginVolume = (float) $volume;
+                $entry->_marginSide = $side;
+                $entry->_marginTradeId = $id;
+            }
+            $events[$id] = [$quoteEntry, $baseEntry];
+        }
+
+        foreach ($marginLedgerIds as $id => $_) {
+            if (!isset($covered[$id])) {
+                return [[], []];
+            }
+        }
+        return [$events, $covered];
     }
 
     private static function validate($entry): stdClass
@@ -221,6 +396,7 @@ final class TaxReport
             || !is_string($entry->asset ?? null) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/', $entry->asset)) {
             throw new RuntimeException(__('Une écriture du registre Kraken est invalide.', __FILE__));
         }
+
         $normalized = clone $entry;
         foreach (['amount', 'fee', 'balance'] as $field) {
             if (!is_string($entry->$field ?? null) || !preg_match('/\A-?[0-9]+(?:\.[0-9]+)?\z/', $entry->$field)
@@ -230,6 +406,11 @@ final class TaxReport
             $normalized->$field = (float) $entry->$field;
         }
         return $normalized;
+    }
+
+    private static function isDecimal($value): bool
+    {
+        return is_string($value) && preg_match('/\A[0-9]+(?:\.[0-9]+)?\z/', $value) === 1;
     }
 
     private static function isEuro(stdClass $entry): bool

@@ -410,6 +410,48 @@ namespace Jeedom\Kraken {
         expect(Api::RATE_LIMITED, $e->getCode(), 'La limite Kraken est distinguée pour permettre un recul puis une nouvelle tentative');
     }
 
+    $tradeNonce = '1616492376597';
+    $tradeBody = '{"nonce":1616492376597,"type":"all","trades":true,"consolidate_taker":false,"ledgers":true,"limit":100,"with_cursor":true}';
+    $GLOBALS['reply'] = '{"error":[],"result":{"trades":{"TRADE1":{"time":"1524820000.0","type":"buy","pair":"XXBTZEUR","vol":"0.5","cost":"50","fee":"0.05","margin":"20","ledgers":["LEDGER1"]}},"cursor":{"next":"next-cursor"}}}';
+    [$marginTrades, $tradeCursor] = Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), $tradeNonce, null);
+    expect('next-cursor', $tradeCursor, 'La pagination de TradesHistory transmet son curseur opaque');
+    expect('TRADE1', array_key_first($marginTrades), 'Les identifiants de transactions sont préservés pour le rapprochement');
+    expect('https://api.kraken.com/0/private/TradesHistory', $GLOBALS['requestUrl'], 'Endpoint privé de l’historique des transactions');
+    expect($tradeBody, $GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], 'Nonce numérique et options de TradesHistory');
+    $expectedTradeSign = base64_encode(hash_hmac(
+        'sha512',
+        '/0/private/TradesHistory' . hash('sha256', $tradeNonce . $tradeBody, true),
+        'fake-secret-for-tests',
+        true
+    ));
+    expect('API-Sign: ' . $expectedTradeSign, $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER][2],
+        'Signature HMAC de TradesHistory calculée sur le corps exact');
+
+    $cursorBody = '{"nonce":1616492376598,"type":"all","trades":true,"consolidate_taker":false,"ledgers":true,"limit":100,"with_cursor":true,"cursor":"next-cursor"}';
+    $GLOBALS['reply'] = '{"error":[],"result":{"trades":{}}}';
+    Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376598', 'next-cursor');
+    expect($cursorBody, $GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], 'Le curseur est encodé comme une chaîne JSON');
+    try {
+        Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), 'not-a-nonce', null);
+        throw new \LogicException('Un nonce non numérique ne doit pas être utilisé dans un corps JSON signé.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'Nonce') !== false, 'Le nonce invalide est refusé avant la requête');
+    }
+    $GLOBALS['reply'] = '{"error":["EGeneral:Permission denied"]}';
+    try {
+        Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376599', null);
+        throw new \LogicException('Une permission TradesHistory manquante doit être signalée.');
+    } catch (\RuntimeException $e) {
+        expect(true, strpos($e->getMessage(), 'Query closed orders & trades') !== false,
+            'La permission supplémentaire est expliquée explicitement');
+    }
+
+    $GLOBALS['reply'] = '{"error":[],"result":{"XXBTZEUR":{"base":"XXBT","quote":"ZEUR","altname":"XBTEUR"}}}';
+    $tradeAssets = Api::getTradePairAssets();
+    expect(['base' => 'XXBT', 'quote' => 'ZEUR'], $tradeAssets['XXBTZEUR'], 'La paire Kraken fournit ses actifs sous-jacents');
+    expect($tradeAssets['XXBTZEUR'], $tradeAssets['XBTEUR'], 'Le nom alternatif de la paire est également indexé');
+    expect('https://api.kraken.com/0/public/AssetPairs', $GLOBALS['requestUrl'], 'La correspondance des paires est récupérée publiquement');
+
     $GLOBALS['reply'] = '{"error":[],"result":{"XXBTZEUR":[["10","1",1741005600],["20","1",1741005625],["30","1",1741005640]]}}';
     expect(20.0, Api::getEuroRateAt('XXBTZEUR', 1741005630.0), 'Seul le dernier cours antérieur à la cession est utilisé');
     expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Les cours historiques n’utilisent pas la clé privée');
@@ -1060,26 +1102,54 @@ namespace Jeedom\Kraken {
             'La fin du bilan est signalée après le calcul');
 
         \log::$messages = [];
-        $GLOBALS['reply'] = static function (string $url): string {
-            expect('https://api.kraken.com/0/private/Ledgers', $url, 'Le diagnostic utilise uniquement le registre déjà lu');
-            return json_encode(['error' => [], 'result' => ['ledger' => [
-                'margin-entry' => ['refid' => 'margin-ref', 'time' => strtotime('2018-04-26T17:45:44Z'),
-                    'type' => 'trade', 'subtype' => 'margin', 'aclass' => 'currency', 'asset' => 'ZEUR',
-                    'amount' => '0', 'fee' => '0.0078', 'balance' => '19.9922'],
-                'deposit-entry' => ['refid' => 'deposit-ref', 'time' => strtotime('2018-04-26T12:58:18Z'),
-                    'type' => 'deposit', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
-                    'amount' => '20', 'fee' => '0', 'balance' => '20'],
-            ]]], JSON_THROW_ON_ERROR);
+        $marginRequests = [];
+        $marginNow = time();
+        $GLOBALS['reply'] = static function (string $url) use (&$marginRequests, $marginNow): string {
+            $marginRequests[] = $url;
+            if ($url === 'https://api.kraken.com/0/private/Ledgers') {
+                return json_encode(['error' => [], 'result' => ['ledger' => [
+                    'deposit-entry' => ['refid' => 'D', 'time' => $marginNow - 3600,
+                        'type' => 'deposit', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
+                        'amount' => '100', 'fee' => '0', 'balance' => '100'],
+                    'margin-open-entry' => ['refid' => 'M-OPEN', 'time' => $marginNow - 1800,
+                        'type' => 'margin', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
+                        'amount' => '0', 'fee' => '0', 'balance' => '100'],
+                    'margin-close-entry' => ['refid' => 'M-CLOSE', 'time' => $marginNow - 900,
+                        'type' => 'margin', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
+                        'amount' => '10', 'fee' => '0.01', 'balance' => '109.99'],
+                ]]], JSON_THROW_ON_ERROR);
+            }
+            if ($url === 'https://api.kraken.com/0/private/TradesHistory') {
+                $body = json_decode($GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], true, 512, JSON_THROW_ON_ERROR);
+                expect(true, $body['trades'] && $body['ledgers'] && $body['with_cursor'],
+                    'TradesHistory demande les exécutions, leurs écritures liées et le curseur');
+                return json_encode(['error' => [], 'result' => ['trades' => [
+                    'OPEN' => ['time' => (string) ($marginNow - 1800), 'type' => 'buy', 'pair' => 'XXBTZEUR',
+                        'vol' => '0.5', 'cost' => '50', 'fee' => '0.05', 'margin' => '20',
+                        'ledgers' => ['margin-open-entry']],
+                    'CLOSE' => ['time' => (string) ($marginNow - 900), 'type' => 'sell', 'pair' => 'XXBTZEUR',
+                        'vol' => '0.5', 'cost' => '90', 'fee' => '0.09', 'margin' => '20', 'postxid' => 'OPEN',
+                        'ledgers' => ['margin-close-entry']],
+                ]]], JSON_THROW_ON_ERROR);
+            }
+            if ($url === 'https://api.kraken.com/0/public/AssetPairs') {
+                return '{"error":[],"result":{"XXBTZEUR":{"aclass_base":"currency","base":"XXBT","quote":"ZEUR","altname":"XBTEUR","wsname":"XBT/EUR"}}}';
+            }
+            throw new \LogicException('URL inattendue pendant le rapprochement de marge : ' . $url);
         };
         $report = \kraken::getAnnualTaxReport('5', true);
-        expect('incomplete', $report['years'][0]['status'], 'Un trade isolé sur marge ne débloque pas le calcul');
-        $diagnostics = array_values(array_filter(\log::$messages, static function (array $log): bool {
-            return strpos($log[2], 'Bilan fiscal : opération non prise en charge') === 0;
-        }));
-        expect([['kraken', 'debug',
-            'Bilan fiscal : opération non prise en charge le 26/04/2018 17:45:44 UTC — deux écritures attendues pour un échange (1 écriture(s)) : '
-            . 'type="trade", subtype="margin", aclass="currency", asset="ZEUR", signe du montant=0, signe des frais=+.']],
-            $diagnostics, 'Le registre privé simulé produit un diagnostic limité dans le journal Kraken');
+        expect([true, 'exempt', 89.91, 90.0, 0.09, 50.05, 39.86], [
+            $report['marginReconciled'], $report['years'][0]['status'], $report['years'][0]['proceeds'],
+            $report['years'][0]['sales'][0]['gross'], $report['years'][0]['sales'][0]['fee'],
+            $report['years'][0]['sales'][0]['basis'], $report['years'][0]['sales'][0]['gain'],
+        ], 'Le bilan utilise les exécutions liées et non le P/L net du registre');
+        expect([
+            'https://api.kraken.com/0/private/Ledgers',
+            'https://api.kraken.com/0/private/TradesHistory',
+            'https://api.kraken.com/0/public/AssetPairs',
+        ], $marginRequests, 'TradesHistory et les paires ne sont lus que pour les opérations sur marge');
+        expect(true, strpos($report['years'][0]['reason'] ?? '', 'non prise en charge') === false,
+            'Une position longue complètement rapprochée ne reste pas bloquée par le registre marge');
 
         $taxLock = fopen($taxLockFile, 'c');
         if ($taxLock === false) {

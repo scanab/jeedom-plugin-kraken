@@ -12,6 +12,7 @@ final class Api
     private const BALANCE_PATH = '/0/private/Balance';
     private const WEBSOCKET_TOKEN_PATH = '/0/private/GetWebSocketsToken';
     private const LEDGER_PATH = '/0/private/Ledgers';
+    private const TRADE_HISTORY_PATH = '/0/private/TradesHistory';
     public const INVALID_CREDENTIALS = 401;
     public const RATE_LIMITED = 429;
     private static $lastHistoricalTradeRequestAt = 0.0;
@@ -109,6 +110,67 @@ final class Api
             throw new RuntimeException(__('Page du registre Kraken invalide.', __FILE__));
         }
         return [(array) $result->ledger, $next];
+    }
+
+    /** @return array{array<string, stdClass>, ?string} */
+    public static function getMarginTradePage(string $apiKey, string $apiSecret, string $nonce, ?string $cursor): array
+    {
+        if (!preg_match('/\A[0-9]+\z/', $nonce)) {
+            throw new RuntimeException(__('Nonce Kraken invalide.', __FILE__));
+        }
+        $body = '{"nonce":' . $nonce . ',"type":"all","trades":true,"consolidate_taker":false,'
+            . '"ledgers":true,"limit":100,"with_cursor":true'
+            . ($cursor === null ? '' : ',"cursor":' . json_encode($cursor, JSON_THROW_ON_ERROR)) . '}';
+        $result = self::request(self::TRADE_HISTORY_PATH, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $body,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT => 5,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'API-Key: ' . $apiKey,
+                'API-Sign: ' . self::sign(self::TRADE_HISTORY_PATH, $nonce, $body, self::decodeSecret($apiKey, $apiSecret)),
+            ],
+        ], __('Activez « Interroger les ordres et transactions clôturés » (Query closed orders & trades) sur la clé Kraken.', __FILE__))->result ?? null;
+        $next = $result->cursor->next ?? null;
+        if (!(($result->trades ?? null) instanceof stdClass)
+            || (isset($result->cursor) && !($result->cursor instanceof stdClass))
+            || ($next !== null && (!is_string($next) || $next === ''))) {
+            throw new RuntimeException(__('Historique des transactions Kraken invalide.', __FILE__));
+        }
+        foreach ($result->trades as $id => $trade) {
+            if (!is_string($id) || $id === '' || !$trade instanceof stdClass) {
+                throw new RuntimeException(__('Une transaction de l’historique Kraken est invalide.', __FILE__));
+            }
+        }
+        return [(array) $result->trades, $next];
+    }
+
+    /** @return array<string, array{base:string,quote:string}> */
+    public static function getTradePairAssets(): array
+    {
+        $result = self::request('/0/public/AssetPairs', [
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT => 4,
+        ])->result ?? null;
+        if (!$result instanceof stdClass) {
+            throw new RuntimeException(__('La liste des marchés Kraken est invalide.', __FILE__));
+        }
+        $pairs = [];
+        foreach ($result as $pair => $data) {
+            if (!$data instanceof stdClass) {
+                continue;
+            }
+            if (!is_string($data->base ?? null) || !is_string($data->quote ?? null)) {
+                continue;
+            }
+            $assets = ['base' => $data->base, 'quote' => $data->quote];
+            $pairs[$pair] = $assets;
+            if (is_string($data->altname ?? null)) {
+                $pairs[$data->altname] = $assets;
+            }
+        }
+        return $pairs;
     }
 
     public static function getEuroPairs(): array

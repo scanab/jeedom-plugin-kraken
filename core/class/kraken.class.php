@@ -775,6 +775,16 @@ class kraken extends eqLogic
             $pageNumber,
             count($ledger)
         ));
+        $marginTrades = [];
+        $tradePairAssets = [];
+        foreach ($ledger as $entry) {
+            if (is_object($entry) && (($entry->type ?? null) === 'margin'
+                || in_array($entry->subtype ?? null, ['margin', 'trademargin'], true))) {
+                $publishProgress(__('Bilan fiscal : opérations sur marge détectées ; lecture de l’historique des transactions nécessaire.', __FILE__));
+                [$marginTrades, $tradePairAssets] = self::loadMarginTradeHistory($wallet, $deadline, $publishProgress);
+                break;
+            }
+        }
         $pairs = null;
         $chartQuoteYears = [];
         $quotesChecked = 0;
@@ -831,7 +841,7 @@ class kraken extends eqLogic
             return $rate;
         }, static function (string $message): void {
             log::add('kraken', 'debug', $message);
-        });
+        }, $marginTrades, $tradePairAssets);
         foreach ($report['years'] as &$year) {
             if (isset($chartQuoteYears[(string) $year['year']])) {
                 $year['valueSource'] = 'chart';
@@ -846,6 +856,76 @@ class kraken extends eqLogic
             $quotesMissing
         ));
         return $report;
+    }
+
+    private static function loadMarginTradeHistory(self $wallet, float $deadline, callable $publishProgress): array
+    {
+        $trades = [];
+        $cursors = [];
+        $cursor = null;
+        $pageNumber = 0;
+        $publishProgress(__('Bilan fiscal : début de la lecture de l’historique des transactions sur marge.', __FILE__));
+        do {
+            if (microtime(true) + 6.2 >= $deadline) {
+                throw new RuntimeException(__('La lecture de l’historique des transactions sur marge a dépassé le délai. Aucun bilan partiel n’est affiché.', __FILE__));
+            }
+            usleep(6200000);
+            $attempt = 0;
+            $busyAttempts = 0;
+            while (true) {
+                try {
+                    [$page, $cursor] = $wallet->withPrivateApi(static function (string $key, string $secret, string $nonce) use ($cursor): array {
+                        return Api::getMarginTradePage($key, $secret, $nonce, $cursor);
+                    });
+                    break;
+                } catch (krakenRefreshDeferred $e) {
+                    $delay = 2 ** $busyAttempts++;
+                    if ($busyAttempts > 4 || microtime(true) + $delay >= $deadline) {
+                        throw $e;
+                    }
+                    $publishProgress(sprintf(
+                        __('Bilan fiscal : actualisation Kraken en cours, nouvelle tentative de la page %d de l’historique des transactions dans %d s.', __FILE__),
+                        $pageNumber + 1,
+                        $delay
+                    ));
+                    sleep($delay);
+                } catch (RuntimeException $e) {
+                    if ($e->getCode() !== Api::RATE_LIMITED) {
+                        throw $e;
+                    }
+                    if ($attempt >= 2) {
+                        throw new RuntimeException(__('La limite de requêtes Kraken persiste sur l’historique des transactions. Aucun bilan partiel n’est affiché.', __FILE__), 0, $e);
+                    }
+                    $delay = 12 * (2 ** $attempt++);
+                    $publishProgress(sprintf(
+                        __('Bilan fiscal : limite Kraken sur l’historique des transactions, nouvelle tentative de la page %d dans %d s.', __FILE__),
+                        $pageNumber + 1,
+                        $delay
+                    ));
+                    sleep($delay);
+                    if (microtime(true) >= $deadline) {
+                        throw new RuntimeException(__('Kraken a maintenu la limite de requêtes sur l’historique des transactions. Aucun bilan partiel n’est affiché.', __FILE__), 0, $e);
+                    }
+                }
+            }
+            if (array_intersect_key($trades, $page) !== [] || ($cursor !== null && isset($cursors[$cursor]))) {
+                throw new RuntimeException(__('La pagination de l’historique des transactions Kraken se répète. Aucun bilan partiel n’est affiché.', __FILE__));
+            }
+            $trades += $page;
+            $publishProgress(sprintf(
+                __('Bilan fiscal : page %d de l’historique des transactions lue, exécutions cumulées : %d.', __FILE__),
+                ++$pageNumber,
+                count($trades)
+            ));
+            if ($cursor !== null) {
+                $cursors[$cursor] = true;
+            }
+        } while ($cursor !== null);
+
+        if (microtime(true) >= $deadline) {
+            throw new RuntimeException(__('Le délai du bilan fiscal est dépassé avant la lecture des marchés Kraken. Aucun bilan partiel n’est affiché.', __FILE__));
+        }
+        return [$trades, Api::getTradePairAssets()];
     }
 
     private function refreshWallet(bool $snapshotOnly = false): array

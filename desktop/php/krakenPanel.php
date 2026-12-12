@@ -212,7 +212,7 @@ $escape = static function (string $text): string {
         <p>{{Le calcul s’exécute en arrière-plan. Au chargement, le panneau reprend automatiquement un suivi compatible avec les paramètres sélectionnés, sans lancer de calcul. En cas de perte de connexion, recliquez avec les mêmes paramètres pour reprendre le suivi. Le résultat est conservé temporairement dans le cache Jeedom pendant une heure. L’activation, la mise à jour et la désactivation du plugin arrêtent ses calculs fiscaux en cours.}}</p>
         <h4>{{Limites du calcul}}</h4>
         <ul>
-            <li>{{Sont couverts les achats Spot payés en euros (frais d’achat compris), les ventes Spot contre euros, y compris les opérations instantanées à deux écritures appariées, et les échanges crypto-crypto sans soulte ni frais. Les transferts de crypto, paiements, autres devises, marge, dérivés, Earn et récompenses ne sont pas traités.}}</li>
+            <li>{{Sont couverts les achats Spot payés en euros (frais d’achat compris), les ventes Spot contre euros, y compris les opérations instantanées à deux écritures appariées, et les échanges crypto-crypto sans soulte ni frais. Les opérations sur marge ne sont traitées que si leurs exécutions Spot sous-jacentes sont rapprochées sans ambiguïté ; les positions short, les paires non EUR et les historiques incomplets bloquent le calcul. Les dérivés, Earn et récompenses ne sont pas traités.}}</li>
             <li>{{Pour les cessions, le cours d’exécution valorise l’actif vendu. Pour les autres actifs, on utilise la dernière transaction publique Kraken sur une paire directe en EUR, au plus une minute avant la cession.}}</li>
             <li>{{Une opération non prise en charge ou une valorisation de cession manquante bloque le calcul fiscal de l’année et des suivantes. Les montants repérés dans le registre restent visibles mais peuvent être partiels. L’année en cours est provisoire.}}</li>
             <li>{{Le capital au 1er janvier 2019 ne retient que le coût des cryptos encore détenues. Les ventes contre euros sont traitées lorsque le coût restant est déterminable. Une vente partielle avec plusieurs coûts unitaires possibles ou un échange crypto-crypto avant 2019 peut empêcher cette reconstitution.}}</li>
@@ -235,7 +235,7 @@ $escape = static function (string $text): string {
                     <input type="checkbox" id="krakenTaxExclusive">
                     {{Pour les années calculées, ce compte couvre tous les avoirs et toutes les opérations crypto du foyer fiscal, y compris les acquisitions antérieures.}}
                 </label></div>
-                <p class="help-block">{{La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Les appels à Kraken sont déclenchés uniquement par le bouton. Pour respecter les limites de l’API, la lecture complète peut prendre plusieurs minutes selon la taille de l’historique ; lancez un seul calcul à la fois.}}</p>
+                <p class="help-block">{{La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Si le registre contient des opérations sur marge, elle doit aussi autoriser « Interroger les ordres et transactions clôturés » (Query closed orders & trades). Les appels à Kraken sont déclenchés uniquement par le bouton. Pour respecter les limites de l’API, la lecture complète peut prendre plusieurs minutes selon la taille de l’historique ; lancez un seul calcul à la fois.}}</p>
             </form>
             <div class="progress" data-tax-progress hidden>
                 <div class="progress-bar progress-bar-striped active" role="progressbar"
@@ -245,6 +245,7 @@ $escape = static function (string $text): string {
             <div data-tax-results hidden>
                 <h4>{{Cessions et estimation fiscale depuis 2019 (EUR)}}</h4>
                 <p class="alert alert-warning" data-tax-opening-basis hidden></p>
+                <p class="alert alert-info" data-tax-margin hidden>{{Les exécutions Spot sur marge rapprochées sont traitées comme achats et ventes sous-jacents ; le P/L net du registre n’est pas utilisé. Les frais de financement et de rollover ne sont pas inclus. Vérifiez ce relevé indicatif.}}</p>
                 <div class="table-responsive"><table class="table table-condensed table-striped">
                     <thead><tr><th>{{Année}}</th><th>{{Cessions nettes repérées}}</th><th>{{Frais de cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte net}}</th><th>{{Indication déclarative à vérifier}}</th></tr></thead>
                     <tbody data-tax-years></tbody>
