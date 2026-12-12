@@ -239,14 +239,14 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                         <thead>
                             <tr>
                                 <th>{{Id}}</th><th>{{Nom}}</th><th>{{Type}}</th><th>{{Logical ID}}</th>
-                                <th>{{Options}}</th><th>{{Paramètres}}</th><th>{{Etat}}</th><th>{{Action}}</th>
+                                <th>{{Paramètres}}</th><th>{{Etat}}</th><th>{{Action}}</th>
                             </tr>
                         </thead>
                         <tbody></tbody>
                     </table>
                 </div>
-                <template id="krakenPriceCommandRow">
-                    <tr class="cmd kraken-price-command">
+                <template id="krakenCommandRow">
+                    <tr class="cmd">
                         <td><span class="cmdAttr" data-l1key="id"></span></td>
                         <td>
                             <a class="cmdAction btn btn-default btn-sm" data-l1key="chooseIcon"><i class="fas fa-flag"></i> {{Icône}}</a>
@@ -254,19 +254,22 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                             <input class="cmdAttr form-control input-sm" data-l1key="name" aria-label="{{Nom de la commande}}">
                         </td>
                         <td>
-                            {{Info / Numérique}}
+                            <span class="kraken-command-type"></span>
                             <input class="cmdAttr" data-l1key="type" type="hidden">
                             <input class="cmdAttr" data-l1key="subType" type="hidden">
                         </td>
-                        <td><span class="cmdAttr" data-l1key="logicalId"></span></td>
-                        <td></td>
                         <td>
+                            <span class="kraken-command-logical-id"></span>
+                            <input class="cmdAttr" data-l1key="logicalId" type="hidden">
+                        </td>
+                        <td>
+                            <input class="cmdAttr form-control input-sm" data-l1key="unite" placeholder="{{Unité}}" aria-label="{{Unité}}">
                             <label class="checkbox-inline"><input type="checkbox" class="cmdAttr" data-l1key="isVisible"> {{Afficher}}</label>
-                            <label class="checkbox-inline"><input type="checkbox" class="cmdAttr" data-l1key="isHistorized"> {{Historiser}}</label>
+                            <label class="checkbox-inline kraken-command-history"><input type="checkbox" class="cmdAttr" data-l1key="isHistorized"> {{Historiser}}</label>
                         </td>
                         <td><span class="cmdAttr" data-l1key="htmlstate"></span></td>
                         <td>
-                            <span class="kraken-price-saved-actions hidden">
+                            <span class="kraken-command-saved-actions hidden">
                                 <a class="btn btn-default btn-xs cmdAction" data-action="configure"><i class="fas fa-cogs"></i></a>
                                 <a class="btn btn-default btn-xs cmdAction" data-action="test"><i class="fas fa-rss"></i> {{Tester}}</a>
                             </span>

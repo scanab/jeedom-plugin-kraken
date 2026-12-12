@@ -14,8 +14,13 @@
   const priceCommandStatus = document.getElementById('krakenPriceCommandStatus')
   const addPriceCommand = document.getElementById('krakenAddPriceCommand')
   const table = document.getElementById('table_cmd')
-  const priceCommandRow = document.getElementById('krakenPriceCommandRow')
+  const commandRow = document.getElementById('krakenCommandRow')
   const pricePrefix = 'price:'
+  const commandTypeLabels = new Map([
+    ['action/other', '{{Action / Défaut}}'],
+    ['info/numeric', '{{Info / Numérique}}'],
+    ['info/string', '{{Info / Autre}}']
+  ])
   let quoteRequest = 0
   let marketRequest = 0
   let assetRequest = 0
@@ -130,7 +135,7 @@
   }
 
   function trackedPrices() {
-    return new Set(Array.from(table.querySelectorAll('.kraken-price-command [data-l1key="logicalId"]'), field => field.textContent))
+    return new Set(Array.from(table.querySelectorAll('.kraken-price-command [data-l1key="logicalId"]'), field => field.value))
   }
 
   addPriceCommand.addEventListener('click', async () => {
@@ -178,16 +183,21 @@
   })
 
   window.addCmdToTable = function (command) {
-    if (type.value !== 'prices' || !command?.logicalId?.startsWith(pricePrefix)) {
-      window.addCmdToTableDefault(command)
-      return
-    }
-    const row = priceCommandRow.content.firstElementChild.cloneNode(true)
+    const row = commandRow.content.firstElementChild.cloneNode(true)
+    const isPriceCommand = command.logicalId?.startsWith(pricePrefix)
+    const isInfo = command.type === 'info'
+    row.classList.toggle('kraken-price-command', Boolean(isPriceCommand))
+    row.querySelector('.kraken-command-type').textContent =
+      commandTypeLabels.get(`${command.type}/${command.subType}`) ?? `${command.type} / ${command.subType}`
+    row.querySelector('.kraken-command-logical-id').textContent = command.logicalId
+    if (!isInfo || isPriceCommand) row.querySelector('[data-l1key="unite"]').remove()
+    if (!isInfo) row.querySelector('.kraken-command-history').remove()
+    if (!isPriceCommand) row.querySelector('[data-action="remove"]').remove()
     table.tBodies[0].appendChild(row)
     row.setJeeValues(command, '.cmdAttr')
     if (command.id) {
       row.dataset.cmd_id = command.id
-      row.querySelector('.kraken-price-saved-actions').classList.remove('hidden')
+      row.querySelector('.kraken-command-saved-actions').classList.remove('hidden')
     }
   }
 

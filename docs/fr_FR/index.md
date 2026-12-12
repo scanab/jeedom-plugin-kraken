@@ -73,6 +73,8 @@ Pour les valorisations et les répartitions, l’option **Trier par valeur décr
 
 ## Onglet Commandes
 
+Les quatre types d’équipement utilisent les mêmes colonnes. Le type et le Logical ID sont affichés en lecture seule. Les commandes d’information peuvent être historisées ; seuls les cours ajoutés manuellement peuvent être retirés de la liste.
+
 | Commande | Utilisation |
 | --- | --- |
 | **Actualiser** | Lance un relevé à la demande. |
