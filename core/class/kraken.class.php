@@ -17,6 +17,7 @@ class kraken extends eqLogic
 
     private const CREDENTIALS = 'walletCredentials';
     private const DEFAULT_REFRESH_SCHEDULE = '* * * * *';
+    private const TAX_REPORT_TIMEOUT = 900;
 
     public static function cron(): void
     {
@@ -465,7 +466,138 @@ class kraken extends eqLogic
 
     public static function getAnnualTaxReport($walletId, bool $exclusive): array
     {
+        return self::computeAnnualTaxReport(self::findSourceWallet($walletId, null, true), $exclusive);
+    }
+
+    public static function startAnnualTaxReportJob($walletId, bool $exclusive): array
+    {
         $wallet = self::findSourceWallet($walletId, null, true);
+        return self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($wallet, $exclusive): array {
+            $job = cache::byKey($key)->getValue(null);
+            if (is_array($job) && in_array($job['status'], ['pending', 'running'], true)) {
+                if ($job['exclusive'] !== $exclusive) {
+                    throw new RuntimeException(__('Un bilan est en cours avec une autre confirmation du périmètre fiscal. Attendez sa fin ou utilisez les mêmes paramètres pour le suivre.', __FILE__));
+                }
+                log::add('kraken', 'debug', __('Bilan fiscal : la demande rejoint le calcul en arrière-plan, sans le redémarrer.', __FILE__));
+                return $job;
+            }
+            if (config::byKey('enableCron', 'core', 1) == 0) {
+                throw new RuntimeException(__('Activez les tâches cron Jeedom pour calculer le bilan fiscal en arrière-plan.', __FILE__));
+            }
+            $job = [
+                'jobId' => bin2hex(random_bytes(16)),
+                'exclusive' => $exclusive,
+                'status' => 'pending',
+                'startedAt' => time(),
+            ];
+            $task = new cron();
+            try {
+                self::saveTaxReportJob($key, $job);
+                $task->setClass('kraken');
+                $task->setFunction('runAnnualTaxReportJob');
+                $task->setOption(['walletId' => $wallet->getId(), 'jobId' => $job['jobId']]);
+                $task->setEnable(1);
+                $task->setOnce(1);
+                $task->setTimeout((int) ceil(self::TAX_REPORT_TIMEOUT / 60) + 1);
+                $task->setSchedule(cron::convertDateToCron(time() + 60));
+                $task->save();
+                $task->run();
+            } catch (Throwable $e) {
+                $job['status'] = 'error';
+                $job['error'] = $e->getMessage();
+                self::saveTaxReportJob($key, $job);
+                if ($task->getId() !== null) {
+                    $task->remove(false);
+                }
+                throw $e;
+            }
+            return $job;
+        });
+    }
+
+    public static function getAnnualTaxReportJob($walletId, string $jobId, bool $exclusive): array
+    {
+        $wallet = self::findSourceWallet($walletId, null, true);
+        return self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($jobId, $exclusive): array {
+            $job = cache::byKey($key)->getValue(null);
+            if (!is_array($job) || $job['jobId'] !== $jobId || $job['exclusive'] !== $exclusive) {
+                throw new RuntimeException(__('Ce bilan fiscal n’est plus disponible. Relancez une demande depuis le panneau.', __FILE__), 410);
+            }
+            $timeout = $job['status'] === 'pending' ? 120 : self::TAX_REPORT_TIMEOUT + 60;
+            if (in_array($job['status'], ['pending', 'running'], true) && time() - $job['startedAt'] > $timeout) {
+                $job['error'] = $job['status'] === 'pending'
+                    ? __('La tâche de bilan fiscal n’a pas démarré. Vérifiez les tâches cron et le journal cron_execution dans Jeedom.', __FILE__)
+                    : __('Le calcul fiscal en arrière-plan a dépassé son délai ou a été interrompu. Consultez le journal Kraken.', __FILE__);
+                $job['status'] = 'error';
+                self::saveTaxReportJob($key, $job);
+                log::add('kraken', 'error', $job['error']);
+            }
+            return $job;
+        });
+    }
+
+    public static function runAnnualTaxReportJob(array $options): void
+    {
+        $walletId = $options['walletId'] ?? null;
+        if (filter_var($walletId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false
+            || !is_string($options['jobId'] ?? null) || !preg_match('/^[a-f0-9]{32}$/D', $options['jobId'])) {
+            throw new RuntimeException(__('Paramètres de tâche fiscale Kraken invalides.', __FILE__));
+        }
+        $job = self::withTaxReportJobLock($walletId, static function (string $key) use ($options): ?array {
+            $job = cache::byKey($key)->getValue(null);
+            if (!is_array($job) || $job['jobId'] !== $options['jobId'] || $job['status'] !== 'pending') {
+                log::add('kraken', 'debug', __('Bilan fiscal : tâche obsolète ou déjà prise en charge, aucun nouveau calcul.', __FILE__));
+                return null;
+            }
+            $job['status'] = 'running';
+            $job['startedAt'] = time();
+            self::saveTaxReportJob($key, $job);
+            return $job;
+        });
+        if ($job === null) {
+            return;
+        }
+        try {
+            $job['report'] = self::computeAnnualTaxReport(self::findSourceWallet($walletId), $job['exclusive']);
+            $job['status'] = 'done';
+        } catch (Throwable $e) {
+            $job['status'] = 'error';
+            $job['error'] = $e->getMessage();
+            log::add('kraken', 'error', __('Bilan fiscal : calcul en arrière-plan interrompu. ', __FILE__) . $e->getMessage());
+        }
+        self::withTaxReportJobLock($walletId, static function (string $key) use ($job): void {
+            $current = cache::byKey($key)->getValue(null);
+            if (is_array($current) && $current['jobId'] === $job['jobId']) {
+                self::saveTaxReportJob($key, $job);
+            }
+        });
+    }
+
+    private static function withTaxReportJobLock($walletId, callable $callback)
+    {
+        $handle = @fopen(jeedom::getTmpFolder('kraken') . '/tax-job-' . (int) $walletId . '.lock', 'c');
+        if ($handle === false) {
+            throw new RuntimeException(__('Impossible d’ouvrir le verrou de suivi du bilan fiscal Kraken.', __FILE__));
+        }
+        try {
+            if (!flock($handle, LOCK_EX)) {
+                throw new RuntimeException(__('Impossible de verrouiller le suivi du bilan fiscal Kraken.', __FILE__));
+            }
+            return $callback('kraken::taxReportJob::' . (int) $walletId);
+        } finally {
+            fclose($handle);
+        }
+    }
+
+    private static function saveTaxReportJob(string $key, array $job): void
+    {
+        if (cache::set($key, $job, 3600) === false) {
+            throw new RuntimeException(__('Impossible de conserver le suivi du bilan fiscal dans le cache Jeedom.', __FILE__));
+        }
+    }
+
+    private static function computeAnnualTaxReport(self $wallet, bool $exclusive): array
+    {
         $handle = @fopen(jeedom::getTmpFolder('kraken') . '/tax-report-' . (int) $wallet->getId() . '.lock', 'c');
         if ($handle === false) {
             throw new RuntimeException(__('Impossible d’ouvrir le verrou du bilan fiscal Kraken.', __FILE__));
@@ -490,7 +622,7 @@ class kraken extends eqLogic
 
         $asOf = new DateTimeImmutable();
         $startedAt = microtime(true);
-        $deadline = $startedAt + 180;
+        $deadline = $startedAt + self::TAX_REPORT_TIMEOUT;
         $ledger = [];
         $cursors = [];
         $cursor = null;
@@ -498,7 +630,7 @@ class kraken extends eqLogic
         log::add('kraken', 'debug', __('Bilan fiscal : début de la lecture du registre Kraken.', __FILE__));
         do {
             if (microtime(true) >= $deadline) {
-                throw new RuntimeException(__('La lecture complète du registre Kraken a dépassé trois minutes. Aucun bilan partiel n’est affiché ; relancez le calcul plus tard.', __FILE__));
+                throw new RuntimeException(__('La lecture complète du registre Kraken a dépassé quinze minutes. Aucun bilan partiel n’est affiché ; relancez le calcul plus tard.', __FILE__));
             }
             if ($ledger !== []) {
                 usleep(6200000);

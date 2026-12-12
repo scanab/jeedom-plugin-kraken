@@ -12,12 +12,13 @@ try {
     ajax::init();
 
     $action = init('action');
-    if ($action === 'getAnnualTaxReport') {
+    if (in_array($action, ['startAnnualTaxReport', 'getAnnualTaxReportStatus'], true)) {
         if (config::byKey('displayDesktopPanel', 'kraken', 0) == 0) {
             throw new RuntimeException(__('Le panneau Kraken n’est pas activé.', __FILE__), 401);
         }
-        set_time_limit(180);
-        ajax::success(kraken::getAnnualTaxReport(init('walletId'), init('exclusive') === '1'));
+        ajax::success($action === 'startAnnualTaxReport'
+            ? kraken::startAnnualTaxReportJob(init('walletId'), init('exclusive') === '1')
+            : kraken::getAnnualTaxReportJob(init('walletId'), init('jobId'), init('exclusive') === '1'));
     }
     if (!isConnect('admin')) {
         throw new RuntimeException(__('401 - Accès non autorisé', __FILE__), 401);
@@ -33,8 +34,8 @@ try {
     require_once __DIR__ . '/../class/krakenCurrencyNames.class.php';
     ajax::success(CurrencyNames::describe($symbols));
 } catch (Exception $e) {
-    if (($action ?? null) === 'getAnnualTaxReport') {
-        log::add('kraken', 'debug', __('Bilan fiscal : calcul interrompu. Le motif est affiché dans le panneau.', __FILE__));
+    if (in_array($action ?? null, ['startAnnualTaxReport', 'getAnnualTaxReportStatus'], true)) {
+        log::add('kraken', 'debug', __('Bilan fiscal : demande de lancement ou de suivi rejetée. ', __FILE__) . $e->getMessage());
     }
     ajax::error(displayException($e), $e->getCode());
 }

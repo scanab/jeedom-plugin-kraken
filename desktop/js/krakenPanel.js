@@ -34,6 +34,28 @@
         exclusive.disabled = active
       }
 
+      async function queryJob(action, jobId) {
+        const body = new URLSearchParams({
+          action, walletId: wallet.value, exclusive: exclusive.checked ? '1' : '0'
+        })
+        if (jobId) body.set('jobId', jobId)
+        const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', { method: 'POST', body })
+        if (!response.ok) throw new Error(tax.dataset.error)
+        const data = await response.json()
+        if (data?.state !== 'ok') {
+          const message = typeof data?.result === 'string'
+            ? new DOMParser().parseFromString(data.result, 'text/html').body.textContent.trim()
+            : ''
+          const error = new Error(message || tax.dataset.error)
+          error.code = data?.code
+          throw error
+        }
+        if (typeof data.result?.jobId !== 'string' || !['pending', 'running', 'done', 'error'].includes(data.result.status)) {
+          throw new Error(tax.dataset.error)
+        }
+        return data.result
+      }
+
       form.addEventListener('change', () => {
         if (calculating) return
         request++
@@ -51,23 +73,41 @@
         results.hidden = true
         status.textContent = tax.dataset.loading
         try {
-          const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', {
-            method: 'POST',
-            body: new URLSearchParams({ action: 'getAnnualTaxReport', walletId: wallet.value, exclusive: exclusive.checked ? '1' : '0' })
-          })
-          if (!response.ok) throw new Error(tax.dataset.error)
-          const data = await response.json()
+          const storageKey = `kraken.taxReport:${wallet.value}:${exclusive.checked ? '1' : '0'}`
+          const savedJobId = sessionStorage.getItem(storageKey)
+          let job
+          if (savedJobId) {
+            try {
+              job = await queryJob('getAnnualTaxReportStatus', savedJobId)
+            } catch (error) {
+              if (error.code !== 410) throw error
+              sessionStorage.removeItem(storageKey)
+              job = await queryJob('startAnnualTaxReport')
+            }
+          } else {
+            job = await queryJob('startAnnualTaxReport')
+          }
+          sessionStorage.setItem(storageKey, job.jobId)
+          while (job.status === 'pending' || job.status === 'running') {
+            if (current !== request || !panel.isConnected) return
+            status.textContent = tax.dataset.following
+            await new Promise(resolve => setTimeout(resolve, 2000))
+            if (current !== request || !panel.isConnected) return
+            job = await queryJob('getAnnualTaxReportStatus', job.jobId)
+          }
           if (current !== request || !panel.isConnected) return
-          if (data?.state !== 'ok' || typeof data?.result?.asOf !== 'string' || !Array.isArray(data?.result?.years)) {
-            const message = typeof data?.result === 'string'
-              ? new DOMParser().parseFromString(data.result, 'text/html').body.textContent.trim()
-              : ''
-            throw new Error(message || tax.dataset.error)
+          if (job.status === 'error') {
+            sessionStorage.removeItem(storageKey)
+            throw new Error(job.error || tax.dataset.error)
+          }
+          const report = job.report
+          if (typeof report?.asOf !== 'string' || !Array.isArray(report.years)) {
+            throw new Error(tax.dataset.error)
           }
           years.replaceChildren()
           portfolio.replaceChildren()
           details.replaceChildren()
-          for (const year of data.result.years) {
+          for (const year of report.years) {
             const label = year.year + (year.provisional ? ` (${tax.dataset.provisional})` : '')
             const outcome = tax.dataset[year.status] || tax.dataset.error
             appendRow(years, [label, money(year.proceeds), money(year.fees), money(year.recovered), money(year.gain),
@@ -91,8 +131,9 @@
             detail.append(summary, scroll)
             details.append(detail)
           }
-          status.textContent = `${tax.dataset.asOf} ${data.result.asOf} (Europe/Paris)`
+          status.textContent = `${tax.dataset.asOf} ${report.asOf} (Europe/Paris)`
           results.hidden = false
+          sessionStorage.removeItem(storageKey)
         } catch (error) {
           if (current === request && panel.isConnected) status.textContent = error.message || tax.dataset.error
         } finally {
