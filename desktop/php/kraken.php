@@ -5,6 +5,7 @@ if (!isConnect('admin')) {
 $plugin = plugin::byId('kraken');
 sendVarToJS('eqType', $plugin->getId());
 $equipments = eqLogic::byType($plugin->getId());
+$pluginIcon = $plugin->getPathImgIcon();
 include_file('desktop', 'kraken', 'css', 'kraken');
 ?>
 
@@ -23,6 +24,7 @@ include_file('desktop', 'kraken', 'css', 'kraken');
         <div class="eqLogicThumbnailContainer">
             <?php foreach ($equipments as $equipment) { ?>
                 <?php
+                $image = $equipment->getImage();
                 if ($equipment->isWallet()) {
                     $badge = ['wallet', 'wallet', __('Portefeuille Kraken', __FILE__)];
                 } elseif ($equipment->isValuation()) {
@@ -36,8 +38,8 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                 }
                 ?>
                 <div class="eqLogicDisplayCard cursor kraken-equipment-card<?= $badge === null ? '' : ' kraken-equipment-card-' . $badge[0] ?> <?= $equipment->getIsEnable() ? '' : 'disableCard' ?>" data-eqLogic_id="<?= (int) $equipment->getId() ?>">
-                    <span class="kraken-equipment-image">
-                        <img src="<?= htmlspecialchars($equipment->getImage(), ENT_QUOTES, 'UTF-8') ?>" alt="">
+                    <span class="kraken-equipment-image<?= $image === $pluginIcon ? ' kraken-equipment-image-default' : '' ?>">
+                        <img src="<?= htmlspecialchars($image, ENT_QUOTES, 'UTF-8') ?>" alt="">
                         <?php if ($badge !== null) { ?>
                             <span class="kraken-equipment-type-badge" title="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>" aria-label="<?= htmlspecialchars($badge[2], ENT_QUOTES, 'UTF-8') ?>">
                                 <i class="fas fa-<?= $badge[1] ?>" aria-hidden="true"></i>
@@ -220,11 +222,11 @@ include_file('desktop', 'kraken', 'css', 'kraken');
             </div>
             <div class="tab-pane" id="commandtab" role="tabpanel">
                 <p id="krakenAutomaticCommandHelp">{{Les commandes par actif apparaissent après la sauvegarde d’un équipement actif et configuré. Si de nouveaux actifs apparaissent ensuite, rechargez la page pour les voir.}}</p>
-                <div id="krakenPriceCommandControls" hidden>
-                    <p>{{Ajoutez un cours par actif à suivre, puis sauvegardez l’équipement.}}</p>
-                    <button type="button" id="krakenAddPriceCommand" class="btn btn-default btn-sm">
+                <div id="krakenPriceCommandControls" class="clearfix" hidden>
+                    <button type="button" id="krakenAddPriceCommand" class="btn btn-info btn-xs pull-right">
                         <i class="fas fa-plus-circle" aria-hidden="true"></i> {{Ajouter une commande}}
                     </button>
+                    <p>{{Ajoutez un cours par actif à suivre, puis sauvegardez l’équipement.}}</p>
                     <p id="krakenPriceCommandStatus" class="help-block" aria-live="polite"></p>
                 </div>
                 <div class="table-responsive">

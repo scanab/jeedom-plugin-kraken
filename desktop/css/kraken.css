@@ -25,6 +25,11 @@
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
+.eqLogicThumbnailContainer .kraken-equipment-image-default .kraken-equipment-type-badge {
+  /* The Jeedom icon template reserves 39 of its 348 rows below the artwork. */
+  bottom: calc(11.21% + 5px);
+}
+
 .eqLogicThumbnailContainer .kraken-equipment-card-wallet .kraken-equipment-type-badge {
   background-color: #352095;
 }
