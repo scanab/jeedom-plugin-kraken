@@ -179,7 +179,7 @@ $escape = static function (string $text): string {
              data-as-of="{{Bilan calculé au}}"
              data-error="{{Impossible de calculer le bilan fiscal Kraken.}}"
              data-provisional="{{Provisoire}}"
-             data-before-tax-regime="{{Hors régime 2086}}"
+             data-before-tax-regime="{{Régime antérieur non calculé}}"
              data-unavailable="{{Indisponible}}"
              data-no-sales="{{Aucune cession repérée}}"
              data-incomplete="{{Données incomplètes}}"
@@ -192,7 +192,9 @@ $escape = static function (string $text): string {
         <p class="alert alert-warning">{{Estimation à vérifier, pas une déclaration ni un calcul de l’impôt. Le régime prend en compte tout le portefeuille crypto du foyer fiscal, toutes plateformes et tous wallets confondus. Cet onglet ne lit que le compte Spot Kraken par défaut du portefeuille sélectionné.}}</p>
         <h4>{{Périodes d’application et sources officielles}}</h4>
         <ul>
-            <li>{{Depuis le 1er janvier 2019 : régime de l’article 150 VH bis du CGI, issu de la loi de finances du 28 décembre 2018. Il repose sur la valeur du portefeuille global juste avant chaque cession. Avant 2019, le suivi Kraken est indicatif : le plugin ne calcule pas l’impôt selon le régime alors en vigueur.}}
+            <li>{{Avant 2019 : les cessions pouvaient être imposables selon le régime applicable à l’époque. Le plugin affiche le suivi Kraken, pas une estimation de cet impôt.}}
+                <a href="https://bofip.impots.gouv.fr/doctrine/pgp/11978-PGP">{{BOFiP — régime antérieur et changement en 2019}}</a></li>
+            <li>{{Depuis le 1er janvier 2019 : régime de l’article 150 VH bis du CGI, issu de la loi de finances du 28 décembre 2018. Il repose sur la valeur du portefeuille global juste avant chaque cession.}}
                 <a href="https://bofip.impots.gouv.fr/bofip/11968-PGP.html/identifiant%3DBOI-RPPM-PVBMC-30-20-20190902">{{BOFiP — méthode de calcul}}</a></li>
             <li>{{Depuis le 1er janvier 2023 : distinction entre gestion privée et activité professionnelle ; option pour le barème progressif pour les particuliers. Aucun taux d’imposition n’est appliqué ici.}}
                 <a href="https://www.impots.gouv.fr/particulier/questions/comment-declarer-les-plus-ou-moins-values-sur-cessions-dactifs-numeriques">{{impots.gouv.fr — comment déclarer}}</a></li>
@@ -243,7 +245,7 @@ $escape = static function (string $text): string {
                     <tbody data-tax-years></tbody>
                 </table></div>
                 <h4>{{Suivi du portefeuille Kraken (EUR)}}</h4>
-                <p class="help-block">{{Mouvements depuis la première année disponible du registre, y compris avant 2019. Un montant nul signifie qu’aucun montant n’a été repéré pour cette colonne ; des opérations non reconnues peuvent manquer. Les dépôts et retraits EUR sont hors frais ; leur différence n’est pas le prix d’acquisition fiscal. La valeur concerne les cryptos au 31 décembre ou à la date du calcul.}}</p>
+                <p class="help-block">{{Mouvements depuis la première année disponible du registre, y compris avant 2019. Un montant nul signifie qu’aucun montant n’a été repéré pour cette colonne ; des opérations non reconnues peuvent manquer. Les dépôts et retraits EUR sont hors frais ; leur différence n’est pas le prix d’acquisition fiscal. La valeur indicative des cryptos Kraken au 31 décembre ou à la date du calcul ne dépend pas du calcul fiscal ; elle nécessite des soldes réconciliés et des cours EUR disponibles.}}</p>
                 <div class="table-responsive"><table class="table table-condensed table-striped">
                     <thead><tr><th>{{Année}}</th><th>{{Dépôts EUR}}</th><th>{{Retraits EUR}}</th><th>{{Dépôts − retraits}}</th><th>{{Achats repérés, frais EUR inclus}}</th><th>{{Ventes nettes repérées}}</th><th>{{Capital fiscal restant}}</th><th>{{Valeur crypto estimée}}</th></tr></thead>
                     <tbody data-tax-portfolio></tbody>

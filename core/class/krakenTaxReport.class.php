@@ -46,6 +46,7 @@ final class TaxReport
         $balances = [];
         $basis = 0.0;
         $historyProblem = null;
+        $balanceProblem = null;
         $basisProblem = null;
         $snapshots = [];
         $rows = [];
@@ -53,7 +54,7 @@ final class TaxReport
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             $row = ['year' => $year, 'provisional' => $year === $currentYear, 'deposits' => 0.0, 'withdrawals' => 0.0,
                 'purchases' => 0.0, 'proceeds' => 0.0, 'fees' => 0.0, 'sales' => [], 'gain' => null, 'recovered' => null,
-                'basis' => null, 'value' => null, 'status' => 'noSales', 'reason' => null];
+                'basis' => null, 'value' => null, 'valueReason' => null, 'status' => 'noSales', 'reason' => null];
             $recovered = $gain = 0.0;
             foreach ($byYear[$year] ?? [] as [$date, $group]) {
                 $time = (float) $group[0]->time;
@@ -61,7 +62,8 @@ final class TaxReport
                 foreach ($group as $entry) {
                     $before = ($after[$entry->asset] ?? 0.0) + $entry->amount - $entry->fee;
                     if ($entry->balance < 0 || abs($before - $entry->balance) > max(1e-10, abs($entry->balance) * 1e-14)) {
-                        $historyProblem = $historyProblem ?? __('Soldes du registre non réconciliés', __FILE__) . ' (' . $entry->asset . ', ' . $date->format('d/m/Y') . ')';
+                        $balanceProblem = $balanceProblem ?? __('Soldes du registre non réconciliés', __FILE__) . ' (' . $entry->asset . ', ' . $date->format('d/m/Y') . ')';
+                        $historyProblem = $historyProblem ?? $balanceProblem;
                     }
                     $after[$entry->asset] = $entry->balance;
                 }
@@ -134,8 +136,10 @@ final class TaxReport
                         : (round($gain, 2) > 0 ? 'profit' : (round($gain, 2) < 0 ? 'loss' : 'zero'));
                 }
             }
-            if ($historyProblem === null) {
+            if ($balanceProblem === null) {
                 $snapshots[$year] = $balances;
+            } else {
+                $row['valueReason'] = $balanceProblem;
             }
             $rows[$year] = $row;
         }
@@ -145,6 +149,9 @@ final class TaxReport
             $time = $year === $currentYear ? $cutoff
                 : (float) (new DateTimeImmutable(($year + 1) . '-01-01', $paris))->getTimestamp() - 0.000001;
             $rows[$year]['value'] = self::portfolioValue($snapshot, $time, $quote);
+            if ($rows[$year]['value'] === null) {
+                $rows[$year]['valueReason'] = __('Cours EUR indisponible pour au moins un actif', __FILE__);
+            }
         }
         return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true))];
     }
@@ -201,7 +208,8 @@ final class TaxReport
     {
         $value = 0.0;
         foreach ($balances as $asset => $balance) {
-            if ($balance <= 0 || in_array($asset, ['EUR', 'ZEUR'], true)) {
+            if ($balance <= 0 || in_array($asset, ['EUR', 'ZEUR'], true)
+                || in_array(ltrim((string) $asset, 'Z'), self::OTHER_FIAT, true)) {
                 continue;
             }
             $rate = $executionRates[$asset] ?? $quote((string) $asset, $time);

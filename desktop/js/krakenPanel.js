@@ -121,8 +121,9 @@
             const label = year.year + (year.provisional ? ` (${tax.dataset.provisional})` : '')
             const historical = year.status === 'historical'
             const portfolioLabel = historical && year.reason ? `${label} — ${year.reason}` : label
+            const value = year.value === null && year.valueReason ? `${tax.dataset.unavailable} — ${year.valueReason}` : money(year.value)
             appendRow(portfolio, [portfolioLabel, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
-              money(year.purchases), money(year.proceeds), historical ? tax.dataset.beforeTaxRegime : money(year.basis), money(year.value)])
+              money(year.purchases), money(year.proceeds), historical ? tax.dataset.beforeTaxRegime : money(year.basis), value])
             if (historical) continue
             const outcome = tax.dataset[year.status] || tax.dataset.error
             appendRow(years, [label, money(year.proceeds), money(year.fees), money(year.recovered), money(year.gain),

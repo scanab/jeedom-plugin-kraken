@@ -120,4 +120,25 @@ expect(['incomplete', null, true, 900.0], [$fiscal['status'], $fiscal['basis'],
     strpos($fiscal['reason'] ?? '', 'échange crypto-crypto antérieur') !== false, $historic['value']],
     'Un échange ancien bloque le capital fiscal mais pas la valorisation indicative des soldes réconciliés');
 
+$unsupportedTrade = array_reverse([
+    movement('2018-04-25T10:00:00Z', 'D', 'deposit', 'ZUSD', '400', '400'),
+    movement('2018-04-26T10:00:00Z', 'T', 'trade', 'ZUSD', '-250', '150'),
+    movement('2018-04-26T10:00:00Z', 'T', 'trade', 'XXBT', '1', '1'),
+]);
+$quote = static function (string $asset, float $time): ?float {
+    expect('XXBT', $asset, 'Le solde en dollars ne fait pas partie de la valeur crypto');
+    return $time < strtotime('2019-01-01T00:00:00Z') ? 500.0 : 650.0;
+};
+[$fiscal, $historic] = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, $quote)['years'];
+expect(['incomplete', null, 650.0, 500.0], [$fiscal['status'], $fiscal['basis'], $fiscal['value'], $historic['value']],
+    'Un trade ancien non reconnu fiscalement ne masque pas les valeurs crypto si les soldes sont réconciliés');
+
+$missingValue = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, static function (): ?float { return null; })['years'][0];
+expect([null, 'Cours EUR indisponible pour au moins un actif'], [$missingValue['value'], $missingValue['valueReason']],
+    'Un cours manquant ne produit pas une valorisation partielle ou nulle');
+$unsupportedTrade[0]->balance = '2';
+$unreconciled = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, $quote)['years'][0];
+expect([null, true], [$unreconciled['value'], strpos($unreconciled['valueReason'] ?? '', 'Soldes du registre non réconciliés') === 0],
+    'Une divergence de solde ne doit pas produire de valorisation');
+
 echo "Bilan fiscal : OK\n";

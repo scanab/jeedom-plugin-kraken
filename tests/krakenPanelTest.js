@@ -241,13 +241,13 @@ test('a failed status request can resume the same completed job instead of start
 test('pre-2019 movements appear in the portfolio but not in the tax estimates', async () => {
   const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
   const historical = { year: 2018, status: 'historical', provisional: false, deposits: 500, withdrawals: 50,
-    purchases: 400, proceeds: 200, basis: null, value: null, sales: [] }
+    purchases: 400, proceeds: 200, basis: null, value: null, valueReason: 'EUR rate missing', sales: [] }
   await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, years: [...taxReport.years, historical] } })
   const taxYears = ui.elements['[data-tax-years]'].values
   const portfolioYears = ui.elements['[data-tax-portfolio]'].values
   assert.deepEqual(taxYears.map(row => row[0].textContent), ['2026 (provisional)'])
   assert.deepEqual(portfolioYears[1].map(cell => cell.textContent),
-    ['2018', '500,00', '50,00', '450,00', '400,00', '200,00', 'before 2086', 'unavailable'])
+    ['2018', '500,00', '50,00', '450,00', '400,00', '200,00', 'before 2086', 'unavailable — EUR rate missing'])
 })
 
 test('reloading the panel preserves the background job identifier and recovers its report', async () => {
