@@ -15,10 +15,15 @@
       const results = tax.querySelector('[data-tax-results]')
       const years = tax.querySelector('[data-tax-years]')
       const portfolio = tax.querySelector('[data-tax-portfolio]')
+      const cryptoTransfers = tax.querySelector('[data-tax-crypto-transfers]')
+      const transferRows = tax.querySelector('[data-tax-crypto-transfers-rows]')
+      const transferTable = tax.querySelector('[data-tax-crypto-transfers-table]')
+      const noTransfers = tax.querySelector('[data-tax-crypto-transfers-empty]')
       const details = tax.querySelector('[data-tax-details]')
       const template = tax.querySelector('[data-tax-detail-template]')
       const format = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       const money = value => Number.isFinite(value) ? format.format(value) : tax.dataset.unavailable
+      const quantity = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 20 })
       let request = 0
       let calculating = false
 
@@ -117,6 +122,16 @@
           years.replaceChildren()
           portfolio.replaceChildren()
           details.replaceChildren()
+          transferRows.replaceChildren()
+          cryptoTransfers.hidden = !Array.isArray(report.cryptoTransfers)
+          if (!cryptoTransfers.hidden) {
+            noTransfers.hidden = report.cryptoTransfers.length !== 0
+            transferTable.hidden = report.cryptoTransfers.length === 0
+            for (const transfer of report.cryptoTransfers) {
+              appendRow(transferRows, [transfer.date, cryptoTransfers.dataset[transfer.type], transfer.asset,
+                quantity.format(transfer.amount), quantity.format(transfer.fee)])
+            }
+          }
           for (const year of report.years) {
             const label = year.year + (year.provisional ? ` (${tax.dataset.provisional})` : '')
             const historical = year.status === 'historical'

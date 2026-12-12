@@ -81,6 +81,14 @@ $result = TaxReport::summarize($external, $date, true, $price)['years'];
 expect(['incomplete', null, 'exempt'], [$result[0]['status'], $result[0]['gain'], $result[1]['status']],
     'Un dépôt crypto bloque l’année concernée, sans effacer le calcul des années antérieures');
 
+array_unshift($external, movement('2026-03-01T11:01:00Z', 'G', 'withdrawal', 'XXBT', '-0.5', '1.4999', '0.0001'));
+array_unshift($external, movement('2026-03-01T11:02:00Z', 'H', 'deposit', 'ZUSD', '20', '20'));
+$report = TaxReport::summarize($external, $date, true, $price);
+expect([
+    ['date' => '01/03/2026 12:01:00', 'type' => 'withdrawal', 'asset' => 'XXBT', 'amount' => 0.5, 'fee' => 0.0001],
+    ['date' => '01/03/2026 12:00:00', 'type' => 'deposit', 'asset' => 'XXBT', 'amount' => 2.0, 'fee' => 0.0],
+], $report['cryptoTransfers'], 'Les dépôts et retraits crypto sont listés séparément des mouvements EUR, USD et des échanges');
+
 $oldMovements = [
     movement('2016-04-25T10:00:00Z', 'D', 'deposit', 'ZEUR', '400', '400'),
     movement('2017-05-01T10:00:00Z', 'W', 'withdrawal', 'ZEUR', '-25', '375'),

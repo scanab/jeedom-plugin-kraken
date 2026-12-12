@@ -253,6 +253,16 @@ $escape = static function (string $text): string {
                     <thead><tr><th>{{Année}}</th><th>{{Dépôts EUR}}</th><th>{{Retraits EUR}}</th><th>{{Dépôts − retraits}}</th><th>{{Achats repérés, frais EUR inclus}}</th><th>{{Ventes nettes repérées}}</th><th>{{Capital fiscal restant}}</th><th>{{Valeur crypto estimée}}</th></tr></thead>
                     <tbody data-tax-portfolio></tbody>
                 </table></div>
+                <section data-tax-crypto-transfers hidden
+                         data-deposit="{{Dépôt}}" data-withdrawal="{{Retrait}}">
+                    <h4>{{Dépôts et retraits crypto repérés}}</h4>
+                    <p class="help-block">{{Rapprochez ces mouvements avec vos autres comptes et portefeuilles. Le registre Kraken seul ne permet pas de déterminer où se trouvent les fonds, comment ils ont été utilisés ni s’ils sont perdus. La liste ne modifie pas le calcul fiscal.}}</p>
+                    <p data-tax-crypto-transfers-empty hidden>{{Aucun dépôt ou retrait crypto repéré dans le registre lu.}}</p>
+                    <div class="table-responsive" data-tax-crypto-transfers-table hidden><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Date (Paris)}}</th><th>{{Mouvement}}</th><th>{{Actif}}</th><th>{{Quantité hors frais}}</th><th>{{Frais (dans le même actif)}}</th></tr></thead>
+                        <tbody data-tax-crypto-transfers-rows></tbody>
+                    </table></div>
+                </section>
                 <h4>{{Détail des cessions EUR repérées depuis 2019}}</h4>
                 <table class="table" hidden data-tax-detail-template>
                     <thead><tr><th>{{Date (Paris)}}</th><th>{{Actif}}</th><th>{{Prix brut}}</th><th>{{Frais}}</th><th>{{Prix net}}</th><th>{{Valeur du portefeuille}}</th><th>{{Capital avant cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte}}</th></tr></thead>

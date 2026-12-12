@@ -119,6 +119,10 @@ function renderTax(storage = new Map()) {
     '[data-tax-results]': { hidden: true },
     '[data-tax-years]': rows(),
     '[data-tax-portfolio]': rows(),
+    '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
+    '[data-tax-crypto-transfers-rows]': rows(),
+    '[data-tax-crypto-transfers-empty]': { hidden: true },
+    '[data-tax-crypto-transfers-table]': { hidden: true },
     '[data-tax-details]': { replaceChildren() {} }
   }
   const tax = {
@@ -248,6 +252,18 @@ test('pre-2019 movements appear in the portfolio but not in the tax estimates', 
   assert.deepEqual(taxYears.map(row => row[0].textContent), ['2026 (provisional)'])
   assert.deepEqual(portfolioYears[1].map(cell => cell.textContent),
     ['2018', '500,00', '50,00', '450,00', '400,00', '200,00', 'before 2086', 'subtotal : 650,00 — missing rates : ETH.S, XYZ (Kraken chart (daily))'])
+  assert.equal(ui.elements['[data-tax-crypto-transfers]'].hidden, true)
+})
+
+test('crypto transfers appear separately with quantities and fees in the asset unit', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, cryptoTransfers: [
+    { date: '26/04/2018 18:45:44', type: 'withdrawal', asset: 'XXBT', amount: 0.5, fee: 0.00000001 }
+  ] } })
+  assert.equal(ui.elements['[data-tax-crypto-transfers]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-crypto-transfers-table]'].hidden, false)
+  assert.deepEqual(ui.elements['[data-tax-crypto-transfers-rows]'].values[0].map(cell => cell.textContent),
+    ['26/04/2018 18:45:44', 'Retrait', 'XXBT', '0,5', '0,00000001'])
 })
 
 test('reloading the panel preserves the background job identifier and recovers its report', async () => {

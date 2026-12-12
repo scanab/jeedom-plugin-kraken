@@ -54,6 +54,7 @@ final class TaxReport
         $basisProblem = null;
         $snapshots = [];
         $rows = [];
+        $cryptoTransfers = [];
         foreach (range($firstYear, $currentYear) as $year) {
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             $row = ['year' => $year, 'provisional' => $year === $currentYear, 'deposits' => 0.0, 'withdrawals' => 0.0,
@@ -74,6 +75,12 @@ final class TaxReport
                 }
 
                 $first = $group[0];
+                if ($first->aclass === 'currency' && !self::isEuro($first)
+                    && !in_array(ltrim($first->asset, 'Z'), self::OTHER_FIAT, true)
+                    && (($first->type === 'deposit' && $first->amount > 0) || ($first->type === 'withdrawal' && $first->amount < 0))) {
+                    $cryptoTransfers[] = ['date' => $date->format('d/m/Y H:i:s'), 'type' => $first->type,
+                        'asset' => $first->asset, 'amount' => abs($first->amount), 'fee' => $first->fee];
+                }
                 $rejection = '';
                 if (count($group) === 1 && self::isEuro($first) && in_array($first->type, ['deposit', 'withdrawal'], true)) {
                     if ($first->type === 'deposit' && $first->amount > 0) {
@@ -171,7 +178,8 @@ final class TaxReport
                 $rows[$year]['value'] = $value;
             }
         }
-        return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true))];
+        return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true)),
+            'cryptoTransfers' => array_reverse($cryptoTransfers)];
     }
 
     private static function validate($entry): stdClass
