@@ -45,6 +45,26 @@ $price = static function (string $asset, float $time): ?float {
     return $asset === 'XETH' ? ($time < strtotime('2026-01-01T00:00:00Z') ? 450.0 : 200.0) : 1000.0;
 };
 [$current, $previous, $first] = TaxReport::summarize($ledger, $date, true, $price)['years'];
+$spotLedger = array_map(static function (stdClass $entry): stdClass {
+    $entry = clone $entry;
+    if ($entry->type === 'trade') {
+        $entry->subtype = 'tradespot';
+    }
+    return $entry;
+}, $ledger);
+expect(TaxReport::summarize($ledger, $date, true, $price), TaxReport::summarize($spotLedger, $date, true, $price),
+    'Le sous-type Kraken tradespot conserve les achats, les ventes et les résultats fiscaux des échanges au comptant');
+foreach (['margin', 'trademargin', 'unknown'] as $subtype) {
+    $unsupportedLedger = array_map(static function (stdClass $entry) use ($subtype): stdClass {
+        $entry = clone $entry;
+        if ($entry->refid === 'B') {
+            $entry->subtype = $subtype;
+        }
+        return $entry;
+    }, $spotLedger);
+    expect('incomplete', TaxReport::summarize($unsupportedLedger, $date, true, $price)['years'][0]['status'],
+        'La prise en charge de tradespot ne doit accepter ni la marge ni un sous-type inconnu');
+}
 expect([2024, 'noSales', 2000.0, 1500.0], [$first['year'], $first['status'], $first['deposits'], $first['purchases']],
     'L’achat instantané est consolidé et la frontière annuelle est en heure de Paris');
 expect(['01/01/2025 00:00:00', 'exempt', 305.0, 2000.0, 232.5, 72.5], [
@@ -101,6 +121,15 @@ $sale2019 = [
     movement('2018-12-31T23:00:00Z', 'S', 'trade', 'ZEUR', '500', '620'),
 ];
 $result = TaxReport::summarize(array_reverse(array_merge($oldMovements, $sale2019)), $openingReportDate, true, $price)['years'];
+$oldSpotMovements = array_map(static function (stdClass $entry): stdClass {
+    $entry = clone $entry;
+    if ($entry->type === 'trade') {
+        $entry->subtype = 'tradespot';
+    }
+    return $entry;
+}, $oldMovements);
+expect($result, TaxReport::summarize(array_reverse(array_merge($oldSpotMovements, $sale2019)), $openingReportDate, true, $price)['years'],
+    'Les achats tradespot antérieurs à 2019 alimentent le capital sans avertissement injustifié');
 expect([2019, 2018, 2017, 2016], array_column($result, 'year'), 'Les écritures anciennes gardent leur année réelle');
 [$fiscal, $historic, $withdrawal, $deposit] = $result;
 expect([400.0, 25.0, 255.0, 'historical', null, null],

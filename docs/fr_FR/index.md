@@ -135,6 +135,8 @@ Si le bilan affiche **Opération non prise en charge**, activez le niveau **Debu
 
 Seuls les achats et ventes contre euros et les échanges crypto-crypto sans soulte ni frais font partie du calcul. Les historiques incohérents, les opérations hors périmètre (notamment les transferts crypto, Earn, marge et dérivés) ou les cours manquants empêchent le calcul fiscal à partir de l’année concernée. Les cours des autres actifs sont estimés à partir des transactions publiques Kraken sur une paire directe en EUR, au plus une minute avant la date retenue. L’écran détaille les années d’application et renvoie à la [méthode de calcul du BOFiP](https://bofip.impots.gouv.fr/bofip/11968-PGP.html/identifiant%3DBOI-RPPM-PVBMC-30-20-20190902), à l’[annexe 2086](https://www.impots.gouv.fr/formulaire/2086/declaration-des-plus-ou-moins-values-de-cessions-dactifs-numeriques) et au [formulaire 3916-bis](https://www.impots.gouv.fr/formulaire/3916/declaration-par-un-resident-dun-compte-letranger-ou-dun-contrat-de-capitalisation-o). Le plugin ne calcule pas l’impôt.
 
+Les échanges au comptant dont le registre porte le sous-type `tradespot` sont reconnus, comme ceux au sous-type vide ou `spot`, sous réserve des autres contrôles. Les opérations sur marge et les sous-types inconnus restent hors périmètre.
+
 ## Dépannage
 
 - **Aucune valorisation dans le panneau** : créez et activez une valorisation, puis vérifiez que votre compte Jeedom dispose du droit de lecture. Sans valorisation accessible, le panneau affiche un message à la place des graphiques.

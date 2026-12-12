@@ -236,7 +236,7 @@ final class TaxReport
                 $rejection = __('classe d’actif non prise en charge', __FILE__);
                 return null;
             }
-            if (!in_array($entry->subtype, ['', 'spot'], true)) {
+            if (!in_array($entry->subtype, ['', 'spot', 'tradespot'], true)) {
                 $rejection = __('sous-type d’échange non pris en charge', __FILE__);
                 return null;
             }
