@@ -49,6 +49,8 @@ Les soldes proviennent de l’API REST Balance. Chaque actif a sa propre command
 
 La valorisation utilise les soldes agrégés **Spot + Earn** fournis par Kraken et le dernier cours disponible, hors frais. Le plugin privilégie une paire directe, puis tente une conversion intermédiaire. Un solde déjà exprimé dans l’unité choisie est compté à sa valeur nominale.
 
+Kraken documente [le suffixe `.S`](https://support.kraken.com/articles/360039879471-what-is-asset-s-and-asset-m-) comme un solde staké. Pour la valorisation du portefeuille et le suivi annuel indicatif, les anciens codes `ETH2.S`, `DOT28.S` et `SOL03.S` utilisent respectivement les cours d’ETH, de DOT et de SOL. Ces correspondances sont définies dans le fichier local [`core/config/legacy-staked-assets.json`](../../core/config/legacy-staked-assets.json), sous la forme `« code Kraken en majuscules » → « actif sous-jacent en majuscules »`. Le plugin ne déduit pas le sous-jacent des codes inconnus en supprimant leurs chiffres. Ce rapprochement ne change pas le calcul fiscal.
+
 Si un cours manque, la commande **Actifs sans cours** indique l’actif concerné. Le plugin ne l’estime pas à zéro : il conserve la dernière estimation si elle existe, ainsi que le dernier total complet. Un portefeuille vide donne un total de zéro. Pour suivre plusieurs unités sans les mélanger dans un même historique, créez une valorisation distincte pour chacune.
 
 ### Répartition en %

@@ -6,7 +6,36 @@ final class Market
 {
     public static function underlyingAsset(string $asset): string
     {
-        return preg_replace('/\.(?:B|F|M|S)\z/', '', $asset);
+        return self::legacyStakedAssets()[strtoupper($asset)] ?? preg_replace('/\.(?:B|F|M|S)\z/i', '', $asset);
+    }
+
+    private static function legacyStakedAssets(): array
+    {
+        static $aliases = null;
+        if ($aliases !== null) {
+            return $aliases;
+        }
+
+        $path = __DIR__ . '/../config/legacy-staked-assets.json';
+        if (!is_readable($path) || ($json = file_get_contents($path)) === false) {
+            throw new \RuntimeException(__('Le fichier legacy-staked-assets.json est introuvable ou illisible.', __FILE__));
+        }
+        $invalidMapping = __('Le fichier legacy-staked-assets.json contient des correspondances de staking invalides.', __FILE__);
+        try {
+            $mapping = json_decode($json, false, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $e) {
+            throw new \RuntimeException($invalidMapping, 0, $e);
+        }
+        if (!$mapping instanceof \stdClass) {
+            throw new \RuntimeException($invalidMapping);
+        }
+        foreach ($mapping as $alias => $asset) {
+            if (!preg_match('/\A[A-Z0-9][A-Z0-9_-]*\.S\z/', $alias)
+                || !is_string($asset) || !preg_match('/\A[A-Z0-9][A-Z0-9_-]*\z/', $asset)) {
+                throw new \RuntimeException($invalidMapping);
+            }
+        }
+        return $aliases = (array) $mapping;
     }
 
     private static function holdings(array $balances): array

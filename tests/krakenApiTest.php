@@ -540,9 +540,10 @@ namespace Jeedom\Kraken {
         'La conversion de DOT passe par SOL, un intermédiaire découvert dans les paires Kraken'
     );
     expect(
-        [[], ['DOT99' => true, 'DOT28' => true, 'ETH2' => true, 'SOL03' => true]],
-        Market::valueHoldings(['DOT99' => '1', 'DOT28' => '1', 'ETH2.S' => '1', 'SOL03' => '1'], 'EUR'),
-        'Les anciens symboles non normalisés ne sont pas assimilés à un actif par une liste codée en dur'
+        [['ETH' => 1280.0, 'DOT' => 8.0, 'SOL' => 100.0], ['DOT99' => true, 'DOT28' => true, 'ETH2' => true, 'SOL03' => true]],
+        Market::valueHoldings(['eth2.S' => '1', 'DOT' => '1', 'DOT28.s' => '1', 'SOL03.S' => '1',
+            'DOT99.S' => '1', 'DOT28' => '1', 'ETH2' => '1', 'SOL03' => '1'], 'EUR'),
+        'Les alias de staking connus sont valorisés sans déduire le sous-jacent des autres symboles numériques'
     );
 
     $equipment = new class extends \kraken {
@@ -1074,7 +1075,7 @@ namespace Jeedom\Kraken {
                     expect('running', $joined['status'], 'Une nouvelle demande rejoint le travail lancé, même pendant un appel Kraken');
                     expect('Bilan fiscal : début de la lecture du registre Kraken.', $joined['progress'] ?? null, 'La lecture du registre est annoncée avant la première page');
                     $ledger = [
-                        'receive' => $entry('A', $purchaseTime, 'receive', 'XXBT.S', '1', '1'),
+                        'receive' => $entry('A', $purchaseTime, 'receive', 'ETH2.S', '1', '1'),
                         'spend' => $entry('A', $purchaseTime, 'spend', 'ZEUR', '-100', '0'),
                     ];
                     $cursor = ['next' => 'next+page='];
@@ -1090,15 +1091,15 @@ namespace Jeedom\Kraken {
             if ($url === 'https://api.kraken.com/0/public/AssetPairs') {
                 expect('Bilan fiscal : registre complet (pages lues : 2, écritures : 3). Début du calcul annuel et des valorisations.',
                     \kraken::getAnnualTaxReportJob('5', $job['jobId'], true)['progress'] ?? null, 'Le calcul des valorisations est annoncé avec le total des pages');
-                return '{"error":[],"result":{"XXBTZEUR":{"aclass_base":"currency","base":"XXBT","quote":"ZEUR","wsname":"XBT/EUR"}}}';
+                return '{"error":[],"result":{"XETHZEUR":{"aclass_base":"currency","base":"XETH","quote":"ZEUR","wsname":"ETH/EUR"}}}';
             }
             expect(true, strpos($url, 'https://api.kraken.com/0/public/Trades?') === 0, 'Seuls les appels nécessaires au bilan sont effectués');
             if (count($jobRequests) === 5) {
                 parse_str(parse_url($url, PHP_URL_QUERY), $query);
-                expect('XXBTZEUR', $query['pair'], 'Un solde staké est valorisé au cours de son actif sous-jacent');
-                return json_encode(['error' => [], 'result' => ['XXBTZEUR' => [['125', '1', (int) substr($query['since'], 0, -9) + 60]]]], JSON_THROW_ON_ERROR);
+                expect('XETHZEUR', $query['pair'], 'Un solde ETH2.S est valorisé sur le marché de l’ETH');
+                return json_encode(['error' => [], 'result' => ['XETHZEUR' => [['125', '1', (int) substr($query['since'], 0, -9) + 60]]]], JSON_THROW_ON_ERROR);
             }
-            return '{"error":[],"result":{"XXBTZEUR":[]}}';
+            return '{"error":[],"result":{"XETHZEUR":[]}}';
         };
         $queued = \kraken::startAnnualTaxReportJob('5', true);
         expect('pending', $queued['status'], 'Le lancement HTTP retourne avant de lire le registre');
@@ -1125,7 +1126,7 @@ namespace Jeedom\Kraken {
         } finally {
             \log::$onMessage = null;
         }
-        expect('Bilan fiscal : cours vérifiés : 1 — actif : XXBT, année : ' . $now->format('Y') . ' ; sans cours : 0.', $lastProgress,
+        expect('Bilan fiscal : cours vérifiés : 1 — actif : ETH, année : ' . $now->format('Y') . ' ; sans cours : 0.', $lastProgress,
             'Le suivi exact contient le nombre de cours vérifiés, l’actif, l’année et les cours manquants');
         $finished = \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true);
         expect('done', $finished['status'], 'Le panneau récupère le résultat du travail en arrière-plan : ' . ($finished['error'] ?? ''));
