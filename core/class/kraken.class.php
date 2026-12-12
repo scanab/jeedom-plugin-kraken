@@ -474,6 +474,9 @@ class kraken extends eqLogic
         $wallet = self::findSourceWallet($walletId, null, true);
         return self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($wallet, $exclusive): array {
             $job = cache::byKey($key)->getValue(null);
+            if (is_array($job)) {
+                $job = self::expireTaxReportJob($key, $job);
+            }
             if (is_array($job) && in_array($job['status'], ['pending', 'running'], true)) {
                 if ($job['exclusive'] !== $exclusive) {
                     throw new RuntimeException(__('Un bilan est en cours avec une autre confirmation du périmètre fiscal. Attendez sa fin ou utilisez les mêmes paramètres pour le suivre.', __FILE__));
@@ -523,16 +526,7 @@ class kraken extends eqLogic
             if (!is_array($job) || $job['jobId'] !== $jobId || $job['exclusive'] !== $exclusive) {
                 throw new RuntimeException(__('Ce bilan fiscal n’est plus disponible. Relancez une demande depuis le panneau.', __FILE__), 410);
             }
-            $timeout = $job['status'] === 'pending' ? 120 : self::TAX_REPORT_TIMEOUT + 60;
-            if (in_array($job['status'], ['pending', 'running'], true) && time() - $job['startedAt'] > $timeout) {
-                $job['error'] = $job['status'] === 'pending'
-                    ? __('La tâche de bilan fiscal n’a pas démarré. Vérifiez les tâches cron et le journal cron_execution dans Jeedom.', __FILE__)
-                    : __('Le calcul fiscal en arrière-plan a dépassé son délai ou a été interrompu. Consultez le journal Kraken.', __FILE__);
-                $job['status'] = 'error';
-                self::saveTaxReportJob($key, $job);
-                log::add('kraken', 'error', $job['error']);
-            }
-            return $job;
+            return self::expireTaxReportJob($key, $job);
         });
     }
 
@@ -591,9 +585,24 @@ class kraken extends eqLogic
 
     private static function saveTaxReportJob(string $key, array $job): void
     {
-        if (cache::set($key, $job, 3600) === false) {
+        cache::set($key, $job, 3600);
+        if (cache::byKey($key)->getValue(null) !== $job) {
             throw new RuntimeException(__('Impossible de conserver le suivi du bilan fiscal dans le cache Jeedom.', __FILE__));
         }
+    }
+
+    private static function expireTaxReportJob(string $key, array $job): array
+    {
+        $timeout = $job['status'] === 'pending' ? 120 : self::TAX_REPORT_TIMEOUT + 60;
+        if (in_array($job['status'], ['pending', 'running'], true) && time() - $job['startedAt'] > $timeout) {
+            $job['error'] = $job['status'] === 'pending'
+                ? __('La tâche de bilan fiscal n’a pas démarré. Vérifiez les tâches cron et le journal cron_execution dans Jeedom.', __FILE__)
+                : __('Le calcul fiscal en arrière-plan a dépassé son délai ou a été interrompu. Consultez le journal Kraken.', __FILE__);
+            $job['status'] = 'error';
+            self::saveTaxReportJob($key, $job);
+            log::add('kraken', 'error', $job['error']);
+        }
+        return $job;
     }
 
     private static function computeAnnualTaxReport(self $wallet, bool $exclusive): array

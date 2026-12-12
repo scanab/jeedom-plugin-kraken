@@ -95,10 +95,11 @@ test('total and balance histories remain single line charts', async () => {
   assert.equal(charts[0].series.length, 1)
 })
 
-test('fiscal estimates show progress only while the current request is running', async () => {
+function renderTax(storage = new Map()) {
   const callbacks = {}
   const requests = []
   const respond = []
+  const timers = []
   const rows = () => ({
     values: [],
     replaceChildren() { this.values = [] },
@@ -121,7 +122,7 @@ test('fiscal estimates show progress only while the current request is running',
     '[data-tax-details]': { replaceChildren() {} }
   }
   const tax = {
-    dataset: { loading: 'loading', error: 'failed', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
+    dataset: { loading: 'loading', following: 'following', error: 'failed', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
     querySelector: selector => elements[selector]
   }
   const panel = {
@@ -133,13 +134,43 @@ test('fiscal estimates show progress only while the current request is running',
     document: { getElementById: () => panel },
     jeedomUI: { setHistoryModalHandler() {} },
     URLSearchParams,
+    setTimeout: callback => timers.push(callback),
+    sessionStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key)
+    },
+    DOMParser: class {
+      parseFromString(text) { return { body: { textContent: text } } }
+    },
     fetch: (_url, { body }) => {
       requests.push(Object.fromEntries(body))
       return new Promise(resolve => respond.push(resolve))
     }
   })
+  return {
+    callbacks, requests, respond, timers, button, elements, panel, storage,
+    submit: () => callbacks.submit({ preventDefault() {} }),
+    async reply(job) {
+      respond.shift()({ ok: true, json: async () => ({ state: 'ok', result: job }) })
+      await settled()
+    },
+    async tick() {
+      timers.shift()()
+      await settled()
+    }
+  }
+}
+
+const taxReport = { asOf: '12/12/2026 12:00:00', years: [
+  { year: 2026, provisional: true, proceeds: 200, fees: 0, recovered: null, gain: null, status: 'unconfirmed',
+    deposits: 500, withdrawals: 300, purchases: 400, basis: null, value: 500, sales: [] }
+] }
+
+test('fiscal polling keeps progress visible and displays the completed background report without restarting it', async () => {
+  const ui = renderTax()
+  const { elements, callbacks, requests, submit, button } = ui
   const progress = elements['[data-tax-progress]']
-  const submit = () => callbacks.submit({ preventDefault() {} })
   assert.equal(requests.length, 0)
   assert.equal(progress.hidden, true)
   const first = submit()
@@ -150,15 +181,20 @@ test('fiscal estimates show progress only while the current request is running',
   callbacks.change()
   assert.equal(requests.length, 1)
   assert.equal(progress.hidden, false)
-  respond.shift()({
-    ok: true,
-    json: async () => ({ state: 'ok', result: { asOf: '12/12/2026 12:00:00', years: [
-      { year: 2026, provisional: true, proceeds: 200, fees: 0, recovered: null, gain: null, status: 'unconfirmed',
-        deposits: 500, withdrawals: 300, purchases: 400, basis: null, value: 500, sales: [] }
-    ] } })
-  })
+  await ui.reply({ jobId: 'job1', status: 'pending' })
+  assert.equal(progress.hidden, false)
+  assert.equal(elements['[data-tax-status]'].textContent, 'following')
+  await ui.tick()
+  await ui.reply({ jobId: 'job1', status: 'running' })
+  assert.equal(progress.hidden, false)
+  await ui.tick()
+  await ui.reply({ jobId: 'job1', status: 'done', report: taxReport })
   await first
-  assert.deepEqual(requests, [{ action: 'getAnnualTaxReport', walletId: '5', exclusive: '0' }])
+  assert.deepEqual(requests, [
+    { action: 'startAnnualTaxReport', walletId: '5', exclusive: '0' },
+    { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0', jobId: 'job1' },
+    { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0', jobId: 'job1' }
+  ])
   const row = elements['[data-tax-years]'].values[0].map(cell => cell.textContent)
   assert.equal(row[0], '2026 (provisional)')
   assert.deepEqual(row.slice(-3), ['unavailable', 'unavailable', 'unconfirmed'])
@@ -166,17 +202,54 @@ test('fiscal estimates show progress only while the current request is running',
   assert.equal(progress.hidden, true)
   assert.equal(elements['#krakenTaxWallet'].disabled, false)
   assert.equal(elements['#krakenTaxExclusive'].disabled, false)
+  assert.equal(button.disabled, false)
+  assert.equal(ui.storage.size, 0)
   callbacks.change()
   assert.equal(elements['[data-tax-results]'].hidden, true)
 
-  const current = submit()
-  callbacks.change()
-  await submit()
-  assert.equal(requests.length, 2)
-  assert.equal(progress.hidden, false)
-  respond.shift()({ ok: false })
-  await current
-  assert.equal(elements['[data-tax-status]'].textContent, 'failed')
-  assert.equal(progress.hidden, true)
-  assert.equal(button.disabled, false)
+})
+
+test('a failed status request can resume the same completed job instead of starting another calculation', async () => {
+  const ui = renderTax()
+  const first = ui.submit()
+  await ui.reply({ jobId: 'job1', status: 'running' })
+  await ui.tick()
+  ui.respond.shift()({ ok: false })
+  await first
+  assert.equal(ui.elements['[data-tax-status]'].textContent, 'failed')
+  assert.equal(ui.elements['[data-tax-progress]'].hidden, true)
+  const retry = ui.submit()
+  assert.equal(ui.requests.at(-1).action, 'getAnnualTaxReportStatus')
+  assert.equal(ui.requests.at(-1).jobId, 'job1')
+  await ui.reply({ jobId: 'job1', status: 'done', report: taxReport })
+  await retry
+  assert.equal(ui.elements['[data-tax-results]'].hidden, false)
+  assert.equal(ui.requests.filter(request => request.action === 'startAnnualTaxReport').length, 1)
+})
+
+test('reloading the panel preserves the background job identifier and recovers its report', async () => {
+  const ui = renderTax()
+  const first = ui.submit()
+  await ui.reply({ jobId: 'job1', status: 'running' })
+  ui.panel.isConnected = false
+  await ui.tick()
+  await first
+  const reloaded = renderTax(ui.storage)
+  const recovery = reloaded.submit()
+  assert.equal(reloaded.requests[0].action, 'getAnnualTaxReportStatus')
+  await reloaded.reply({ jobId: 'job1', status: 'done', report: taxReport })
+  await recovery
+  assert.equal(reloaded.elements['[data-tax-results]'].hidden, false)
+  assert.equal(reloaded.requests.length, 1)
+})
+
+test('background errors are displayed and clear the identifier so an explicit retry can start a new job', async () => {
+  const ui = renderTax()
+  const first = ui.submit()
+  await ui.reply({ jobId: 'job1', status: 'error', error: 'Kraken refused the ledger permission' })
+  await first
+  assert.equal(ui.elements['[data-tax-status]'].textContent, 'Kraken refused the ledger permission')
+  assert.equal(ui.storage.size, 0)
+  assert.equal(ui.elements['[data-tax-results]'].hidden, true)
+  assert.equal(ui.button.disabled, false)
 })

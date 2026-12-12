@@ -84,6 +84,35 @@ namespace {
         public static function decrypt($value) { return substr($value, 6); }
     }
 
+    class cache {
+        public static $values = [];
+        private $key;
+        public static function set($key, $value, $lifetime = 0) { self::$values[$key] = $value; }
+        public static function byKey($key) { $cache = new self(); $cache->key = $key; return $cache; }
+        public function getValue($default = '') { return self::$values[$this->key] ?? $default; }
+    }
+
+    class cron {
+        public static $tasks = [];
+        public static $failRun = false;
+        public $options;
+        private $id;
+        public function setClass($class) {}
+        public function setFunction($function) {}
+        public function setOption($options) { $this->options = $options; }
+        public function setEnable($enable) {}
+        public function setOnce($once) {}
+        public function setTimeout($timeout) {}
+        public function setSchedule($schedule) {}
+        public static function convertDateToCron($time) { return date('i H d m', $time) . ' *'; }
+        public function save() { self::$tasks[] = $this; $this->id = count(self::$tasks); }
+        public function getId() { return $this->id; }
+        public function run() {
+            if (self::$failRun) throw new \RuntimeException('Échec du lancement de la tâche Jeedom.');
+        }
+        public function remove($halt = true) {}
+    }
+
     class cmd {
         public $id;
         private $order = 0;
@@ -1004,12 +1033,80 @@ namespace Jeedom\Kraken {
         } finally {
             fclose($taxLock);
         }
+        $jobRequests = [];
+        $GLOBALS['reply'] = static function ($url) use (&$jobRequests): string {
+            $jobRequests[] = $url;
+            $joined = \kraken::startAnnualTaxReportJob('5', true);
+            expect('running', $joined['status'], 'Une nouvelle demande rejoint le travail lancé, même pendant un appel Kraken');
+            return '{"error":[],"result":{"ledger":{"deposit":{"refid":"D","time":1735689600,"type":"deposit","subtype":"","aclass":"currency","asset":"ZEUR","amount":"100","fee":"0","balance":"100"}},"cursor":{},"count":null}}';
+        };
+        $queued = \kraken::startAnnualTaxReportJob('5', true);
+        expect('pending', $queued['status'], 'Le lancement HTTP retourne avant de lire le registre');
+        expect([], $jobRequests, 'Aucun appel Kraken dans la requête HTTP de lancement');
+        expect($queued['jobId'], \kraken::startAnnualTaxReportJob('5', true)['jobId'], 'Les doubles demandes partagent le même identifiant');
+        expect(1, count(\cron::$tasks), 'Une seule tâche Jeedom est créée pour les demandes concurrentes');
+        try {
+            \kraken::startAnnualTaxReportJob('5', false);
+            throw new \LogicException('Un autre périmètre ne doit pas réutiliser les montants fiscaux confirmés.');
+        } catch (\RuntimeException $e) {
+            expect(true, strpos($e->getMessage(), 'une autre confirmation') !== false, 'Le périmètre fiscal de la tâche reste immuable');
+        }
+        \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
+        $finished = \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true);
+        expect('done', $finished['status'], 'Le panneau récupère le résultat du travail en arrière-plan : ' . ($finished['error'] ?? ''));
+        expect(100.0, array_sum(array_column($finished['report']['years'], 'deposits')), 'Le résultat conservé contient le bilan calculé');
+        expect($finished, \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true), 'Une lecture répétée du résultat ne déclenche aucun calcul');
+        \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
+        expect(1, count($jobRequests), 'Un lancement répété du même worker ne relit pas le registre');
+        try {
+            \kraken::getAnnualTaxReportJob('5', $queued['jobId'], false);
+            throw new \LogicException('Le suivi ne doit pas exposer un résultat avec un autre périmètre.');
+        } catch (\RuntimeException $e) {
+            expect(410, $e->getCode(), 'La consultation vérifie aussi la confirmation du périmètre');
+        }
+        $GLOBALS['reply'] = '{"error":[],"result":{"ledger":{},"cursor":{},"count":null}}';
+        $unconfirmed = \kraken::startAnnualTaxReportJob('5', false);
+        $wallet->canRead = false;
+        \kraken::runAnnualTaxReportJob(\cron::$tasks[1]->options);
+        try {
+            \kraken::getAnnualTaxReportJob('5', $unconfirmed['jobId'], false);
+            throw new \LogicException('Un utilisateur sans droit ne doit pas récupérer le bilan en cache.');
+        } catch (\RuntimeException $e) {
+            expect(401, $e->getCode(), 'Le droit de lecture est revérifié à chaque consultation');
+        } finally {
+            $wallet->canRead = true;
+        }
+        expect('done', \kraken::getAnnualTaxReportJob('5', $unconfirmed['jobId'], false)['status'],
+            'La tâche Jeedom fonctionne sans session utilisateur dans le processus CLI');
+        $failed = \kraken::startAnnualTaxReportJob('5', true);
+        $GLOBALS['reply'] = '{"error":["EGeneral:Permission denied"]}';
+        \kraken::runAnnualTaxReportJob(\cron::$tasks[2]->options);
+        $failure = \kraken::getAnnualTaxReportJob('5', $failed['jobId'], true);
+        expect('error', $failure['status'], 'Le worker conserve les erreurs pour le panneau');
+        expect(true, strpos($failure['error'], 'Query ledger entries') !== false, 'Le motif réel reste affichable');
+        $stalled = \kraken::startAnnualTaxReportJob('5', true);
+        \cache::$values['kraken::taxReportJob::5']['startedAt'] -= 121;
+        expect('error', \kraken::getAnnualTaxReportJob('5', $stalled['jobId'], true)['status'],
+            'Une tâche qui ne démarre pas termine le suivi avec une erreur explicite');
+        \cron::$failRun = true;
+        try {
+            \kraken::startAnnualTaxReportJob('5', true);
+            throw new \LogicException('Un échec de lancement ne doit pas laisser un état en cours.');
+        } catch (\RuntimeException $e) {
+            expect('Échec du lancement de la tâche Jeedom.', $e->getMessage(), 'L’échec du lancement est transmis au panneau');
+            expect('error', \cache::$values['kraken::taxReportJob::5']['status'], 'La tâche non lancée ne reste pas en attente');
+        } finally {
+            \cron::$failRun = false;
+        }
     } finally {
         if (is_file($nonceFile)) {
             unlink($nonceFile);
         }
         if (isset($taxLockFile) && is_file($taxLockFile)) {
             unlink($taxLockFile);
+        }
+        if (is_file(\jeedom::$tmpFolder . '/tax-job-5.lock')) {
+            unlink(\jeedom::$tmpFolder . '/tax-job-5.lock');
         }
         rmdir(\jeedom::$tmpFolder);
     }
