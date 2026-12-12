@@ -10,11 +10,15 @@ use stdClass;
 final class TaxReport
 {
     private const FIRST_TAX_YEAR = 2019;
+    private const EXCHANGE_TYPES = ['trade', 'spend', 'receive'];
     private const OTHER_FIAT = ['AED', 'ARS', 'AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'GBP', 'HKD', 'INR',
         'JPY', 'KRW', 'MXN', 'NZD', 'PLN', 'SGD', 'TRY', 'USD', 'ZAR'];
 
-    /** @param callable(string, float): ?float $quote */
-    public static function summarize(array $ledger, DateTimeImmutable $asOf, bool $exclusive, callable $quote): array
+    /**
+     * @param callable(string, float): ?float $quote
+     * @param (callable(string): void)|null $onDiagnostic
+     */
+    public static function summarize(array $ledger, DateTimeImmutable $asOf, bool $exclusive, callable $quote, ?callable $onDiagnostic = null): array
     {
         $paris = new DateTimeZone('Europe/Paris');
         $asOf = $asOf->setTimezone($paris);
@@ -27,7 +31,7 @@ final class TaxReport
             if ($entry->time > $cutoff) {
                 continue;
             }
-            $exchange = in_array($entry->type, ['trade', 'spend', 'receive'], true);
+            $exchange = in_array($entry->type, self::EXCHANGE_TYPES, true);
             if ($exchange) {
                 $groups['trade:' . $entry->refid][] = $entry;
             } else {
@@ -70,6 +74,7 @@ final class TaxReport
                 }
 
                 $first = $group[0];
+                $rejection = '';
                 if (count($group) === 1 && self::isEuro($first) && in_array($first->type, ['deposit', 'withdrawal'], true)) {
                     if ($first->type === 'deposit' && $first->amount > 0) {
                         $row['deposits'] += $first->amount;
@@ -78,7 +83,7 @@ final class TaxReport
                     } else {
                         $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                     }
-                } elseif (($exchange = self::exchange($group)) !== null) {
+                } elseif (($exchange = self::exchange($group, $rejection)) !== null) {
                     [$out, $in] = $exchange;
                     if (self::isEuro($out)) {
                         $cost = -$out->amount + $out->fee;
@@ -116,8 +121,11 @@ final class TaxReport
                     } elseif (!$fiscalYear) {
                         $basisProblem = $basisProblem ?? __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                     }
-                } else {
-                    $historyProblem = $historyProblem ?? __('Opération non prise en charge', __FILE__) . ' (' . $first->type . ', ' . $date->format('d/m/Y') . ')';
+                } elseif ($historyProblem === null) {
+                    $historyProblem = __('Opération non prise en charge', __FILE__) . ' (' . $first->type . ', ' . $date->format('d/m/Y') . ')';
+                    if ($onDiagnostic !== null) {
+                        $onDiagnostic(self::describeUnsupportedOperation($date, $rejection, $group));
+                    }
                 }
                 $balances = $after;
             }
@@ -190,28 +198,84 @@ final class TaxReport
         return $entry->aclass === 'currency' && in_array($entry->asset, ['ZEUR', 'EUR'], true);
     }
 
-    private static function exchange(array $group): ?array
+    private static function exchange(array $group, string &$rejection): ?array
     {
         if (count($group) !== 2) {
+            $rejection = in_array($group[0]->type, self::EXCHANGE_TYPES, true)
+                ? __('deux écritures attendues pour un échange', __FILE__)
+                : __('type d’opération hors périmètre', __FILE__);
             return null;
         }
         [$out, $in] = $group[0]->amount < 0 ? $group : array_reverse($group);
-        if ($out->asset === $in->asset || (self::isEuro($out) && self::isEuro($in))
-            || $out->amount >= 0 || $in->amount <= 0 || $out->fee < 0 || $in->fee < 0
-            || !in_array([$out->type, $in->type], [['trade', 'trade'], ['spend', 'receive']], true)) {
+        if ($out->asset === $in->asset || (self::isEuro($out) && self::isEuro($in))) {
+            $rejection = __('même actif des deux côtés de l’échange', __FILE__);
+            return null;
+        }
+        if ($out->amount >= 0 || $in->amount <= 0) {
+            $rejection = __('un débit et un crédit non nuls sont attendus', __FILE__);
+            return null;
+        }
+        if ($out->fee < 0 || $in->fee < 0) {
+            $rejection = __('frais négatifs', __FILE__);
+            return null;
+        }
+        if (!in_array([$out->type, $in->type], [['trade', 'trade'], ['spend', 'receive']], true)) {
+            $rejection = __('types d’écritures incompatibles', __FILE__);
             return null;
         }
         foreach ([$out, $in] as $entry) {
-            if ($entry->aclass !== 'currency' || !in_array($entry->subtype, ['', 'spot'], true)
-                || (!self::isEuro($entry) && in_array(ltrim($entry->asset, 'Z'), self::OTHER_FIAT, true))) {
+            if ($entry->aclass !== 'currency') {
+                $rejection = __('classe d’actif non prise en charge', __FILE__);
+                return null;
+            }
+            if (!in_array($entry->subtype, ['', 'spot'], true)) {
+                $rejection = __('sous-type d’échange non pris en charge', __FILE__);
+                return null;
+            }
+            if (!self::isEuro($entry) && in_array(ltrim($entry->asset, 'Z'), self::OTHER_FIAT, true)) {
+                $rejection = __('devise fiat autre que l’euro', __FILE__);
                 return null;
             }
         }
-        if ((self::isEuro($out) && $in->fee > 0)
-            || (!self::isEuro($out) && !self::isEuro($in) && ($out->fee > 0 || $in->fee > 0))) {
+        if (self::isEuro($out) && $in->fee > 0) {
+            $rejection = __('frais prélevés sur la crypto achetée en euros', __FILE__);
+            return null;
+        }
+        if (!self::isEuro($out) && !self::isEuro($in) && ($out->fee > 0 || $in->fee > 0)) {
+            $rejection = __('frais sur un échange crypto-crypto', __FILE__);
             return null;
         }
         return [$out, $in];
+    }
+
+    private static function describeUnsupportedOperation(DateTimeImmutable $date, string $rejection, array $group): string
+    {
+        $details = [];
+        $signs = [-1 => '-', 0 => '0', 1 => '+'];
+        $code = static function (string $value): string {
+            return preg_match('/\A[A-Za-z0-9._-]{0,32}\z/', $value) ? $value : __('code invalide', __FILE__);
+        };
+        foreach (array_slice($group, 0, 5) as $entry) {
+            $details[] = sprintf(
+                __('type="%s", subtype="%s", aclass="%s", asset="%s", signe du montant=%s, signe des frais=%s', __FILE__),
+                $code($entry->type),
+                $code($entry->subtype),
+                $code($entry->aclass),
+                $entry->asset,
+                $signs[$entry->amount <=> 0.0],
+                $signs[$entry->fee <=> 0.0]
+            );
+        }
+        if (count($group) > count($details)) {
+            $details[] = '…';
+        }
+        return sprintf(
+            __('Bilan fiscal : opération non prise en charge le %s UTC — %s (%d écriture(s)) : %s.', __FILE__),
+            gmdate('d/m/Y H:i:s', $date->getTimestamp()),
+            $rejection,
+            count($group),
+            implode(' ; ', $details)
+        );
     }
 
     private static function portfolioValue(array $balances, float $time, callable $quote, array $executionRates = [], ?array &$missing = null): ?float

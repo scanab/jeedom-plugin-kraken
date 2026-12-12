@@ -133,6 +133,25 @@ $quote = static function (string $asset, float $time): ?float {
 expect(['incomplete', null, 650.0, 500.0], [$fiscal['status'], $fiscal['basis'], $fiscal['value'], $historic['value']],
     'Un trade ancien non reconnu fiscalement ne masque pas les valeurs crypto si les soldes sont réconciliés');
 
+$margin = movement('2018-04-26T23:44:31Z', 'REFERENCE-PRIVEE', 'trade', 'ZEUR', '-11.12', '108.75', '0.13');
+$margin->subtype = 'margin';
+$diagnostics = [];
+[$fiscal, $historic] = TaxReport::summarize(array_reverse(array_merge($oldMovements, [
+    $margin,
+    movement('2018-04-26T23:44:31Z', 'REFERENCE-PRIVEE', 'trade', 'XXBT', '0.25', '1.25'),
+    movement('2018-04-27T12:00:00Z', 'B', 'transfer', 'ZEUR', '1', '109.75'),
+])), $openingReportDate, true, $price, static function (string $message) use (&$diagnostics): void {
+    $diagnostics[] = $message;
+})['years'];
+expect(['incomplete', 'Opération non prise en charge (trade, 27/04/2018)', 1250.0],
+    [$fiscal['status'], $historic['reason'], $historic['value']],
+    'La journalisation ne change ni l’avertissement en heure de Paris ni la valorisation');
+expect([
+    'Bilan fiscal : opération non prise en charge le 26/04/2018 23:44:31 UTC — sous-type d’échange non pris en charge (2 écriture(s)) : '
+    . 'type="trade", subtype="margin", aclass="currency", asset="ZEUR", signe du montant=-, signe des frais=+ ; '
+    . 'type="trade", subtype="", aclass="currency", asset="XXBT", signe du montant=+, signe des frais=0.',
+], $diagnostics, 'Seule l’opération signalée est détaillée en UTC, sans montants, soldes ni référence');
+
 $missingValue = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, static function (): ?float { return null; })['years'][0];
 expect([null, null, ['XXBT']], [$missingValue['value'], $missingValue['partialValue'], $missingValue['missingRates']],
     'Un cours manquant ne produit pas une valorisation partielle ou nulle');

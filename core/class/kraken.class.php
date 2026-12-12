@@ -829,6 +829,8 @@ class kraken extends eqLogic
                 ));
             }
             return $rate;
+        }, static function (string $message): void {
+            log::add('kraken', 'debug', $message);
         });
         foreach ($report['years'] as &$year) {
             if (isset($chartQuoteYears[(string) $year['year']])) {

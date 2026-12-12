@@ -1058,6 +1058,29 @@ namespace Jeedom\Kraken {
         ], array_slice($debugMessages, 1, 4), 'Le bilan signale l’attente, reprend et journalise les pages puis le total du registre complet');
         expect(true, strpos($debugMessages[count($debugMessages) - 1], 'Bilan fiscal : calcul terminé') === 0,
             'La fin du bilan est signalée après le calcul');
+
+        \log::$messages = [];
+        $GLOBALS['reply'] = static function (string $url): string {
+            expect('https://api.kraken.com/0/private/Ledgers', $url, 'Le diagnostic utilise uniquement le registre déjà lu');
+            return json_encode(['error' => [], 'result' => ['ledger' => [
+                'margin-entry' => ['refid' => 'margin-ref', 'time' => strtotime('2018-04-26T17:45:44Z'),
+                    'type' => 'trade', 'subtype' => 'margin', 'aclass' => 'currency', 'asset' => 'ZEUR',
+                    'amount' => '0', 'fee' => '0.0078', 'balance' => '19.9922'],
+                'deposit-entry' => ['refid' => 'deposit-ref', 'time' => strtotime('2018-04-26T12:58:18Z'),
+                    'type' => 'deposit', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
+                    'amount' => '20', 'fee' => '0', 'balance' => '20'],
+            ]]], JSON_THROW_ON_ERROR);
+        };
+        $report = \kraken::getAnnualTaxReport('5', true);
+        expect('incomplete', $report['years'][0]['status'], 'Un trade isolé sur marge ne débloque pas le calcul');
+        $diagnostics = array_values(array_filter(\log::$messages, static function (array $log): bool {
+            return strpos($log[2], 'Bilan fiscal : opération non prise en charge') === 0;
+        }));
+        expect([['kraken', 'debug',
+            'Bilan fiscal : opération non prise en charge le 26/04/2018 17:45:44 UTC — deux écritures attendues pour un échange (1 écriture(s)) : '
+            . 'type="trade", subtype="margin", aclass="currency", asset="ZEUR", signe du montant=0, signe des frais=+.']],
+            $diagnostics, 'Le registre privé simulé produit un diagnostic limité dans le journal Kraken');
+
         $taxLock = fopen($taxLockFile, 'c');
         if ($taxLock === false) {
             throw new \RuntimeException('Impossible de relire le verrou de concurrence du bilan.');
