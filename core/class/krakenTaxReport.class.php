@@ -49,7 +49,9 @@ final class TaxReport
                 $groups['ledger:' . $ledgerId] = [$entry];
             }
         }
-        [$marginGroups, $coveredLedgerIds] = self::marginTradeGroups($normalizedLedger, $marginTrades, $tradePairAssets, $cutoff);
+        [$marginGroups, $coveredLedgerIds, $marginReason, $problemTransactions] = self::marginTradeGroups(
+            $normalizedLedger, $marginTrades, $tradePairAssets, $cutoff, $onDiagnostic
+        );
         foreach ($marginGroups as $id => $group) {
             $groups['margin:' . $id] = array_map(static function (stdClass $entry): stdClass {
                 return self::validate($entry);
@@ -67,6 +69,7 @@ final class TaxReport
         $balances = [];
         $basis = 0.0;
         $openingCosts = [];
+        $openingCostProblems = [];
         $marginHoldings = [];
         $openingBasisReason = null;
         $historyProblem = null;
@@ -84,6 +87,9 @@ final class TaxReport
                             __('Vente partielle avant 2019 : coût des unités restantes indéterminé (%s)', __FILE__),
                             $asset
                         );
+                        foreach ($openingCostProblems[$asset] ?? [] as $problem) {
+                            $problemTransactions[] = $problem;
+                        }
                     } else {
                         $basis += $cost['total'];
                     }
@@ -98,6 +104,7 @@ final class TaxReport
             foreach ($byYear[$year] ?? [] as [$date, $group]) {
                 $time = (float) $group[0]->time;
                 $after = $balances;
+                $groupProblems = [];
                 $marginSynthetic = (bool) ($group[0]->_marginSynthetic ?? false);
                 if (!$marginSynthetic) {
                     foreach ($group as $entry) {
@@ -105,6 +112,7 @@ final class TaxReport
                         if ($entry->balance < 0 || abs($before - $entry->balance) > max(1e-10, abs($entry->balance) * 1e-14)) {
                             $balanceProblem = $balanceProblem ?? __('Soldes du registre non réconciliés', __FILE__) . ' (' . $entry->asset . ', ' . $date->format('d/m/Y') . ')';
                             $historyProblem = $historyProblem ?? $balanceProblem;
+                            $groupProblems[] = __('Solde du registre non réconcilié', __FILE__) . ' (' . $entry->asset . ')';
                         }
                         $after[$entry->asset] = $entry->balance;
                     }
@@ -114,6 +122,9 @@ final class TaxReport
                     return !isset($coveredLedgerIds[$entry->_ledgerId ?? '']);
                 }));
                 if ($taxGroup === []) {
+                    if ($groupProblems !== []) {
+                        $problemTransactions[] = self::ledgerProblem($group, implode(' ; ', array_unique($groupProblems)));
+                    }
                     $balances = $after;
                     continue;
                 }
@@ -132,6 +143,7 @@ final class TaxReport
                         $row['withdrawals'] -= $first->amount;
                     } else {
                         $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
+                        $groupProblems[] = __('Mouvement EUR non reconnu', __FILE__);
                     }
                 } elseif (($exchange = self::exchange($taxGroup, $rejection)) !== null) {
                     [$out, $in] = $exchange;
@@ -158,9 +170,16 @@ final class TaxReport
                                 - (($marginSynthetic && (bool) ($out->_marginVirtual ?? false)) ? abs($out->amount) : 0.0);
                             if ($remaining <= 1e-10) {
                                 unset($openingCosts[$out->asset]);
+                                unset($openingCostProblems[$out->asset]);
                             } elseif (isset($openingCosts[$out->asset])) {
                                 $openingCosts[$out->asset]['total'] = $openingCosts[$out->asset]['unit'] === null
                                     ? null : $openingCosts[$out->asset]['unit'] * $remaining;
+                                if ($openingCosts[$out->asset]['total'] === null) {
+                                    $openingCostProblems[$out->asset][] = self::ledgerProblem($taxGroup, sprintf(
+                                        __('Vente partielle avant 2019 : coût des unités restantes indéterminé (%s)', __FILE__),
+                                        $out->asset
+                                    ));
+                                }
                             }
                             $balances = $after;
                         } else {
@@ -175,6 +194,7 @@ final class TaxReport
                                 $value = self::portfolioValue($valuationBalances, $time, $quote, [$out->asset => $price]);
                                 if ($value === null || $value < $in->amount - 1e-8 || $value <= 0 || $fee > $in->amount) {
                                     $basisProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
+                                    $groupProblems[] = $basisProblem;
                                 } else {
                                     $sale['portfolio'] = $value;
                                     $sale['basis'] = $basis;
@@ -190,12 +210,24 @@ final class TaxReport
                         }
                     } elseif (!$fiscalYear) {
                         $basisProblem = $basisProblem ?? __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
+                        $groupProblems[] = __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__);
                     }
-                } elseif ($historyProblem === null) {
-                    $historyProblem = __('Opération non prise en charge', __FILE__) . ' (' . $first->type . ', ' . $date->format('d/m/Y') . ')';
-                    if ($onDiagnostic !== null) {
-                        $onDiagnostic(self::describeUnsupportedOperation($date, $rejection, $group));
+                } else {
+                    $unreconciledMargin = $marginReason !== null && array_filter($taxGroup, static function (stdClass $entry): bool {
+                        return $entry->type === 'margin' || in_array($entry->subtype, ['margin', 'trademargin'], true);
+                    }) !== [];
+                    $reason = $unreconciledMargin ? $marginReason : $rejection;
+                    $groupProblems[] = $reason;
+                    if ($historyProblem === null) {
+                        $historyProblem = $unreconciledMargin ? $marginReason
+                            : __('Opération non prise en charge', __FILE__) . ' (' . $first->type . ', ' . $date->format('d/m/Y') . ')';
+                        if ($onDiagnostic !== null) {
+                            $onDiagnostic(self::describeUnsupportedOperation($date, $reason, $group));
+                        }
                     }
+                }
+                if ($groupProblems !== []) {
+                    $problemTransactions[] = self::ledgerProblem($taxGroup, implode(' ; ', array_unique($groupProblems)));
                 }
                 if ($marginSynthetic && (bool) ($group[0]->_marginVirtual ?? false)) {
                     $asset = $group[0]->_marginBaseAsset;
@@ -253,18 +285,44 @@ final class TaxReport
                 $rows[$year]['value'] = $value;
             }
         }
+        usort($problemTransactions, static function (array $a, array $b): int {
+            return $b['_time'] <=> $a['_time'];
+        });
+        foreach ($problemTransactions as &$problem) {
+            unset($problem['_time']);
+        }
+        unset($problem);
         return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true)),
             'openingBasisReason' => $openingBasisReason,
             'marginReconciled' => $marginGroups !== [],
+            'problemTransactions' => $problemTransactions,
             'cryptoTransfers' => array_reverse($cryptoTransfers)];
+    }
+
+    private static function ledgerProblem(array $group, string $reason): array
+    {
+        return self::problemTransaction(
+            (float) $group[0]->time,
+            (bool) ($group[0]->_marginSynthetic ?? false) ? 'TradesHistory' : 'Ledgers',
+            implode(' / ', array_unique(array_column($group, 'type'))),
+            implode(' / ', array_unique(array_column($group, 'asset'))),
+            $reason
+        );
+    }
+
+    private static function problemTransaction(float $time, string $source, string $type, string $asset, string $reason): array
+    {
+        return ['_time' => $time,
+            'date' => (new DateTimeImmutable('@' . (int) $time))->setTimezone(new DateTimeZone('Europe/Paris'))->format('d/m/Y H:i:s'),
+            'source' => $source, 'type' => $type, 'asset' => $asset, 'reason' => $reason];
     }
 
     /**
      * Replace only margin executions whose complete ledger linkage and long position are known.
      *
-     * @return array{array<string, array<int, stdClass>>, array<string, bool>}
+     * @return array{array<string, array<int, stdClass>>, array<string, bool>, ?string, array<int, array>}
      */
-    private static function marginTradeGroups(array $ledger, array $trades, array $pairs, float $cutoff): array
+    private static function marginTradeGroups(array $ledger, array $trades, array $pairs, float $cutoff, ?callable $onDiagnostic): array
     {
         $marginLedgerIds = [];
         foreach ($ledger as $id => $entry) {
@@ -272,22 +330,62 @@ final class TaxReport
                 $marginLedgerIds[$id] = true;
             }
         }
-        if ($marginLedgerIds === [] || $trades === []) {
-            return [[], []];
+        if ($marginLedgerIds === []) {
+            return [[], [], null, []];
+        }
+        $reject = static function (string $reason, ?stdClass $trade = null) use ($onDiagnostic): array {
+            $time = $trade->time ?? null;
+            $date = is_numeric($time) && is_finite((float) $time) && (float) $time >= 0
+                ? ' (' . gmdate('d/m/Y H:i:s', (int) $time) . ' UTC)' : '';
+            $reason = __('Rapprochement des opérations sur marge impossible', __FILE__) . ' : ' . $reason . $date;
+            if ($onDiagnostic !== null) {
+                $details = '';
+                if ($trade !== null) {
+                    $linked = $trade->ledgers ?? null;
+                    $details = sprintf(
+                        __(' — sens="%s", paire="%s", postxid=%s, marqueur closing=%s, ledgers=%s', __FILE__),
+                        self::diagnosticCode($trade->type ?? null),
+                        self::diagnosticCode($trade->pair ?? null),
+                        is_string($trade->postxid ?? null) && $trade->postxid !== '' ? 'présent' : 'absent',
+                        self::isClosingTrade($trade) ? 'présent' : 'absent',
+                        is_array($linked) ? 'tableau (' . count($linked) . ')' : gettype($linked)
+                    );
+                }
+                $onDiagnostic('Bilan fiscal : ' . $reason . $details . '.');
+            }
+            $problems = $date === '' ? [] : [self::problemTransaction(
+                (float) $time, 'TradesHistory', self::diagnosticCode($trade->type ?? null),
+                self::diagnosticCode($trade->pair ?? null), $reason
+            )];
+            return [[], [], $reason, $problems];
+        };
+        if ($trades === []) {
+            return $reject(__('aucune transaction retournée par Kraken pour rapprocher les écritures de marge', __FILE__));
         }
 
         $ordered = [];
         foreach ($trades as $id => $trade) {
             if (!$trade instanceof stdClass || !is_string($id) || $id === '') {
-                return [[], []];
+                return $reject(__('transaction de l’historique invalide', __FILE__));
             }
             $time = $trade->time ?? null;
-            if (!is_numeric($time) || !is_finite((float) $time)) {
-                return [[], []];
+            if (!is_numeric($time) || !is_finite((float) $time) || (float) $time < 0) {
+                return $reject(__('date de transaction invalide', __FILE__), $trade);
             }
-            if ((float) $time <= $cutoff && ((float) ($trade->margin ?? 0) > 0 || !empty($trade->postxid))) {
+            if ((float) $time <= $cutoff && ((is_numeric($trade->margin ?? null) && (float) $trade->margin > 0)
+                || !empty($trade->postxid) || in_array($trade->posstatus ?? null, ['open', 'closed'], true)
+                || self::isClosingTrade($trade))) {
                 $ordered[$id] = $trade;
             }
+        }
+        if ($onDiagnostic !== null) {
+            $onDiagnostic(sprintf(
+                __('Bilan fiscal : rapprochement marge — transactions lues : %d ; exécutions de position avant la date du bilan : %d ; écritures de marge à rapprocher : %d.', __FILE__),
+                count($trades), count($ordered), count($marginLedgerIds)
+            ));
+        }
+        if ($ordered === []) {
+            return $reject(__('aucune exécution de position identifiée dans l’historique des transactions', __FILE__));
         }
         uasort($ordered, static function (stdClass $a, stdClass $b): int {
             return (float) $a->time <=> (float) $b->time;
@@ -304,24 +402,40 @@ final class TaxReport
             $cost = $trade->cost ?? null;
             $fee = $trade->fee ?? null;
             $linkedLedgerIds = $trade->ledgers ?? null;
-            if (!in_array($side, ['buy', 'sell'], true) || !is_string($pair) || !isset($pairs[$pair])
-                || !is_array($linkedLedgerIds) || $linkedLedgerIds === []
-                || !self::isDecimal($volume) || !is_finite((float) $volume) || (float) $volume <= 0
-                || !self::isDecimal($cost) || !is_finite((float) $cost) || (float) $cost <= 0
-                || !self::isDecimal($fee) || !is_finite((float) $fee) || (float) $fee < 0) {
-                return [[], []];
+            if (!in_array($side, ['buy', 'sell'], true)) {
+                return $reject(__('sens de transaction autre que buy/sell', __FILE__), $trade);
+            }
+            if (!is_string($pair) || !isset($pairs[$pair])) {
+                return $reject(__('paire absente de la liste actuelle des marchés Kraken', __FILE__), $trade);
+            }
+            foreach (['vol' => $volume, 'cost' => $cost, 'fee' => $fee] as $field => $amount) {
+                if (!self::isDecimal($amount) || !is_finite((float) $amount)
+                    || ($field !== 'fee' && (float) $amount <= 0)) {
+                    return $reject(sprintf(__('champ de transaction invalide : %s', __FILE__), $field), $trade);
+                }
+            }
+            if (!is_array($linkedLedgerIds) || $linkedLedgerIds === []) {
+                return $reject(__('liens ledgers absents, vides ou de format non pris en charge ; Kraken déprécie ce paramètre', __FILE__), $trade);
             }
             $base = $pairs[$pair]['base'] ?? null;
             $quote = $pairs[$pair]['quote'] ?? null;
-            if (!is_string($base) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/', $base)
-                || !is_string($quote) || !in_array($quote, ['EUR', 'ZEUR'], true)) {
-                return [[], []];
+            if (!is_string($base) || !preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,31}\z/', $base)) {
+                return $reject(__('actif de base de la paire invalide', __FILE__), $trade);
+            }
+            if (!is_string($quote) || !in_array($quote, ['EUR', 'ZEUR'], true)) {
+                return $reject(__('paire de position non cotée en EUR', __FILE__), $trade);
             }
 
             $linkedEntries = [];
             foreach ($linkedLedgerIds as $ledgerId) {
-                if (!is_string($ledgerId) || !isset($ledger[$ledgerId]) || isset($covered[$ledgerId])) {
-                    return [[], []];
+                if (!is_string($ledgerId)) {
+                    return $reject(__('identifiant de lien ledgers de format invalide', __FILE__), $trade);
+                }
+                if (!isset($ledger[$ledgerId])) {
+                    return $reject(__('une écriture liée à l’exécution est absente du registre retenu', __FILE__), $trade);
+                }
+                if (isset($covered[$ledgerId])) {
+                    return $reject(__('une même écriture est liée plusieurs fois aux exécutions', __FILE__), $trade);
                 }
                 $covered[$ledgerId] = true;
                 $linkedEntries[] = $ledger[$ledgerId];
@@ -329,15 +443,22 @@ final class TaxReport
 
             $positionId = $trade->postxid ?? null;
             if ($positionId === null || $positionId === '') {
+                if (self::isClosingTrade($trade)) {
+                    return $reject(__('exécution de clôture sans lien postxid vers l’ouverture', __FILE__), $trade);
+                }
                 if ($side !== 'buy') {
-                    return [[], []];
+                    return $reject(__('ouverture de position courte (sell), hors périmètre du calcul', __FILE__), $trade);
                 }
                 $openPositions[$id] = ['asset' => $base, 'remaining' => (float) $volume];
             } else {
-                if (!is_string($positionId) || !isset($openPositions[$positionId]) || $side !== 'sell'
-                    || $openPositions[$positionId]['asset'] !== $base
-                    || (float) $volume > $openPositions[$positionId]['remaining'] + 1e-10) {
-                    return [[], []];
+                if (!is_string($positionId) || !isset($openPositions[$positionId])) {
+                    return $reject(__('ouverture de la position référencée par postxid absente de l’historique reconstruit', __FILE__), $trade);
+                }
+                if ($side !== 'sell' || $openPositions[$positionId]['asset'] !== $base) {
+                    return $reject(__('clôture incompatible avec la position longue reconstruite', __FILE__), $trade);
+                }
+                if ((float) $volume > $openPositions[$positionId]['remaining'] + 1e-10) {
+                    return $reject(__('volume clôturé supérieur au volume restant de la position reconstruite', __FILE__), $trade);
                 }
                 $openPositions[$positionId]['remaining'] -= (float) $volume;
             }
@@ -350,11 +471,11 @@ final class TaxReport
             }
             $expectedBaseSign = $side === 'buy' ? 1 : -1;
             if ($baseLedgerAmount !== 0.0 && $baseLedgerAmount * $expectedBaseSign <= 0) {
-                return [[], []];
+                return $reject(__('sens de l’écriture crypto incompatible avec l’exécution', __FILE__), $trade);
             }
             if ($baseLedgerAmount !== 0.0
                 && abs(abs($baseLedgerAmount) - (float) $volume) > max(1e-8, (float) $volume * 1e-6)) {
-                return [[], []];
+                return $reject(__('quantité crypto du registre différente du volume exécuté', __FILE__), $trade);
             }
             $virtual = $baseLedgerAmount === 0.0;
 
@@ -382,10 +503,34 @@ final class TaxReport
 
         foreach ($marginLedgerIds as $id => $_) {
             if (!isset($covered[$id])) {
-                return [[], []];
+                if ($onDiagnostic !== null) {
+                    $matched = count(array_intersect_key($marginLedgerIds, $covered));
+                    $onDiagnostic(sprintf(
+                        __('Bilan fiscal : rapprochement marge — écritures de marge liées : %d sur %d ; première écriture non liée le %s UTC.', __FILE__),
+                        $matched, count($marginLedgerIds), gmdate('d/m/Y H:i:s', (int) $ledger[$id]->time)
+                    ));
+                }
+                return $reject(__('au moins une écriture de marge n’est liée à aucune exécution ; rapprochement global non validé', __FILE__));
             }
         }
-        return [$events, $covered];
+        if ($onDiagnostic !== null) {
+            $onDiagnostic(sprintf(
+                __('Bilan fiscal : rapprochement marge validé — %d exécutions ; %d écritures de marge liées.', __FILE__),
+                count($events), count($marginLedgerIds)
+            ));
+        }
+        return [$events, $covered, null, []];
+    }
+
+    private static function isClosingTrade(stdClass $trade): bool
+    {
+        return is_string($trade->misc ?? null) && in_array('closing', explode(',', $trade->misc), true);
+    }
+
+    private static function diagnosticCode($value): string
+    {
+        return is_string($value) && preg_match('/\A[A-Za-z0-9._\/-]{0,64}\z/', $value)
+            ? $value : __('code absent ou invalide', __FILE__);
     }
 
     private static function validate($entry): stdClass
@@ -472,15 +617,12 @@ final class TaxReport
     {
         $details = [];
         $signs = [-1 => '-', 0 => '0', 1 => '+'];
-        $code = static function (string $value): string {
-            return preg_match('/\A[A-Za-z0-9._-]{0,32}\z/', $value) ? $value : __('code invalide', __FILE__);
-        };
         foreach (array_slice($group, 0, 5) as $entry) {
             $details[] = sprintf(
                 __('type="%s", subtype="%s", aclass="%s", asset="%s", signe du montant=%s, signe des frais=%s', __FILE__),
-                $code($entry->type),
-                $code($entry->subtype),
-                $code($entry->aclass),
+                self::diagnosticCode($entry->type),
+                self::diagnosticCode($entry->subtype),
+                self::diagnosticCode($entry->aclass),
                 $entry->asset,
                 $signs[$entry->amount <=> 0.0],
                 $signs[$entry->fee <=> 0.0]

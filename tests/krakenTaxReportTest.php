@@ -175,12 +175,16 @@ $report = TaxReport::summarize(array_reverse(array_merge($mixedCosts, [
 expect(['incomplete', null, 'Vente partielle avant 2019 : coût des unités restantes indéterminé (XXBT)'],
     [$report['years'][0]['status'], $report['years'][0]['basis'], $report['openingBasisReason']],
     'Une vente partielle à partir d’achats de coûts différents ne suppose pas une affectation des unités');
+expect(['01/09/2018 12:00:00', 'XXBT / ZEUR'], [
+    $report['problemTransactions'][0]['date'], $report['problemTransactions'][0]['asset'],
+], 'La vente partielle qui empêche de reconstituer le capital de départ est identifiée dans le tableau');
 $report = TaxReport::summarize(array_reverse(array_merge($mixedCosts, [
     movement('2018-09-01T10:00:00Z', 'R', 'trade', 'XXBT', '-1.24', '0'),
     movement('2018-09-01T10:00:00Z', 'R', 'trade', 'ZEUR', '400', '570'),
 ])), $openingReportDate, true, $price);
 expect([0.0, null], [$report['years'][0]['basis'], $report['openingBasisReason']],
     'Une liquidation intégrale ne laisse aucun coût ambigu à reporter');
+expect([], $report['problemTransactions'], 'Une liquidation intégrale qui résout le coût restant ne conserve pas de faux blocage dans la liste');
 
 $oldExchange = [
     movement('2018-08-03T10:00:00Z', 'E', 'trade', 'XXBT', '-1', '0'),
@@ -214,14 +218,27 @@ $diagnostics = [];
 ])), $openingReportDate, true, $price, static function (string $message) use (&$diagnostics): void {
     $diagnostics[] = $message;
 })['years'];
-expect(['incomplete', 'Opération non prise en charge (trade, 27/04/2018)', 1250.0],
+$noMarginHistory = 'Rapprochement des opérations sur marge impossible : aucune transaction retournée par Kraken pour rapprocher les écritures de marge';
+expect(['incomplete', $noMarginHistory, 1250.0],
     [$fiscal['status'], $historic['reason'], $historic['value']],
-    'La journalisation ne change ni l’avertissement en heure de Paris ni la valorisation');
+    'Le motif précis de marge est affiché sans changer le blocage ni la valorisation');
 expect([
-    'Bilan fiscal : opération non prise en charge le 26/04/2018 23:44:31 UTC — sous-type d’échange non pris en charge (2 écriture(s)) : '
+    'Bilan fiscal : ' . $noMarginHistory . '.',
+    'Bilan fiscal : opération non prise en charge le 26/04/2018 23:44:31 UTC — ' . $noMarginHistory . ' (2 écriture(s)) : '
     . 'type="trade", subtype="margin", aclass="currency", asset="ZEUR", signe du montant=-, signe des frais=+ ; '
     . 'type="trade", subtype="", aclass="currency", asset="XXBT", signe du montant=+, signe des frais=0.',
 ], $diagnostics, 'Seule l’opération signalée est détaillée en UTC, sans montants, soldes ni référence');
+$problems = TaxReport::summarize(array_reverse(array_merge($oldMovements, [
+    $margin,
+    movement('2018-04-26T23:44:31Z', 'REFERENCE-PRIVEE', 'trade', 'XXBT', '0.25', '1.25'),
+    movement('2018-04-27T12:00:00Z', 'B', 'transfer', 'ZEUR', '1', '109.75'),
+])), $openingReportDate, true, $price)['problemTransactions'];
+expect([
+    ['date' => '27/04/2018 14:00:00', 'source' => 'Ledgers', 'type' => 'transfer', 'asset' => 'ZEUR',
+        'reason' => 'type d’opération hors périmètre'],
+    ['date' => '27/04/2018 01:44:31', 'source' => 'Ledgers', 'type' => 'trade', 'asset' => 'ZEUR / XXBT',
+        'reason' => $noMarginHistory],
+], $problems, 'Tous les groupes non pris en charge sont listés après le premier blocage, une seule fois et du plus récent au plus ancien');
 
 $missingValue = TaxReport::summarize($unsupportedTrade, $openingReportDate, true, static function (): ?float { return null; })['years'][0];
 expect([null, null, ['XXBT']], [$missingValue['value'], $missingValue['partialValue'], $missingValue['missingRates']],
@@ -254,6 +271,7 @@ expect([true, null, 305.05, 1500.0], [
     $marginReport['marginReconciled'], $marginReport['openingBasisReason'],
     $marginReport['years'][0]['basis'], $marginReport['years'][1]['value'],
 ], 'Un achat long sur marge apparié ajoute le coût Spot au capital 2019 et à la valeur du portefeuille');
+expect([], $marginReport['problemTransactions'], 'Une marge correctement rapprochée ne génère pas de transaction problématique');
 
 $marginCloseLedger = movement('2019-01-02T10:00:00Z', 'M-CLOSE', 'margin', 'ZEUR', '40', '159.89', '0.01');
 $marginClose = (object) [
@@ -315,10 +333,45 @@ $nonEuroMarginReport = TaxReport::summarize(
     $price,
     null,
     ['OPEN' => $marginOpen],
-    ['XXBTUSD' => ['base' => 'XXBT', 'quote' => 'ZUSD']]
+    ['XXBTZEUR' => ['base' => 'XXBT', 'quote' => 'ZUSD']]
 );
 expect([false, 'incomplete'], [$nonEuroMarginReport['marginReconciled'], $nonEuroMarginReport['years'][0]['status']],
     'Une paire de marge hors EUR ne reçoit pas une conversion implicite');
+expect(true, strpos($nonEuroMarginReport['openingBasisReason'], 'paire de position non cotée en EUR') !== false,
+    'Le motif distingue une paire non EUR d’une paire inconnue');
+
+$noLedgerLinks = clone $marginOpen;
+unset($noLedgerLinks->ledgers);
+$noLedgerLinks->ordertxid = 'PRIVATE-ORDER-ID';
+$diagnostics = [];
+$noLinksReport = TaxReport::summarize($marginLedger, $openingReportDate, true, $price,
+    static function (string $message) use (&$diagnostics): void { $diagnostics[] = $message; },
+    ['PRIVATE-TRADE-ID' => $noLedgerLinks], $marginPairAssets);
+expect([false, 'incomplete', 2], [
+    $noLinksReport['marginReconciled'], $noLinksReport['years'][0]['status'], count($noLinksReport['problemTransactions']),
+], 'Des liens ledgers absents restent bloquants et sont visibles pour l’exécution et pour le registre');
+expect(true, strpos($noLinksReport['openingBasisReason'], 'liens ledgers absents') !== false,
+    'Le défaut des liens retournés par Kraken apparaît dans le résultat');
+expect(true, strpos($diagnostics[1], 'sens="buy", paire="XXBTZEUR", postxid=absent, marqueur closing=absent, ledgers=NULL') !== false,
+    'Le diagnostic détaille les caractéristiques du rejet sans données privées');
+expect(false, strpos(implode("\n", $diagnostics), 'PRIVATE-') !== false
+    || strpos(implode("\n", $diagnostics), 'M-OPEN') !== false
+    || strpos(implode("\n", $diagnostics), '119.9') !== false,
+    'Les identifiants et soldes ne sont pas journalisés');
+expect(['27/04/2018 12:00:00', 'TradesHistory', 'buy', 'XXBTZEUR'], [
+    $noLinksReport['problemTransactions'][0]['date'], $noLinksReport['problemTransactions'][0]['source'],
+    $noLinksReport['problemTransactions'][0]['type'], $noLinksReport['problemTransactions'][0]['asset'],
+], 'L’exécution rejetée apparaît dans le tableau avec sa date en heure de Paris');
+
+$unlinkedClose = clone $marginOpen;
+$unlinkedClose->margin = '0';
+$unlinkedClose->misc = 'closing';
+$closeReport = TaxReport::summarize($marginLedger, $openingReportDate, true, $price, null,
+    ['CLOSE' => $unlinkedClose], $marginPairAssets);
+expect([false, 'incomplete', true], [
+    $closeReport['marginReconciled'], $closeReport['years'][0]['status'],
+    strpos($closeReport['openingBasisReason'], 'clôture sans lien postxid') !== false,
+], 'Une clôture marquée closing, même de marge initiale nulle, ne peut pas être ignorée ni transformée en ouverture');
 
 $partialMarginLedger = [
     'D' => movement('2018-01-01T10:00:00Z', 'D', 'deposit', 'ZEUR', '100', '100'),

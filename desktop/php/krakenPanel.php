@@ -250,6 +250,15 @@ $escape = static function (string $text): string {
                     <thead><tr><th>{{Année}}</th><th>{{Cessions nettes repérées}}</th><th>{{Frais de cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte net}}</th><th>{{Indication déclarative à vérifier}}</th></tr></thead>
                     <tbody data-tax-years></tbody>
                 </table></div>
+                <section data-tax-problems hidden>
+                    <h4>{{Transactions à vérifier}}</h4>
+                    <p class="help-block">{{Cette liste regroupe les opérations non prises en charge, les incohérences de soldes et les cessions dont la valorisation est indisponible. Pour la marge, elle distingue l’exécution à l’origine du rejet et les écritures dont le rapprochement global n’a pas pu être validé. Une opération signalée n’est pas nécessairement erronée dans Kraken ni imposable. La liste ne lève aucun blocage fiscal.}}</p>
+                    <p data-tax-problems-empty hidden>{{Aucune transaction problématique repérée par les contrôles du plugin. Cela ne garantit pas que la déclaration fiscale est complète.}}</p>
+                    <div class="table-responsive" data-tax-problems-table hidden><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Date (Paris)}}</th><th>{{Source Kraken}}</th><th>{{Type / sens}}</th><th>{{Actif(s) / paire}}</th><th>{{Motif}}</th></tr></thead>
+                        <tbody data-tax-problems-rows></tbody>
+                    </table></div>
+                </section>
                 <h4>{{Suivi du portefeuille Kraken (EUR)}}</h4>
                 <p class="help-block">{{Mouvements depuis la première année disponible du registre, y compris avant 2019. Un montant nul signifie qu’aucun montant n’a été repéré pour cette colonne ; des opérations non reconnues peuvent manquer. Les dépôts et retraits EUR sont hors frais ; leur différence n’est pas le prix d’acquisition fiscal. La valeur indicative des cryptos Kraken au 31 décembre ou à la date du calcul repose sur les soldes réconciliés. Si les transactions publiques ne donnent pas de cours, le plugin peut utiliser le dernier point antérieur du graphique journalier EUR du site Kraken, datant de moins de 48 heures, via un endpoint interne non documenté. La source est indiquée dans le tableau. Si des cours manquent, le sous-total ne couvre que les actifs valorisés.}}</p>
                 <div class="table-responsive"><table class="table table-condensed table-striped">

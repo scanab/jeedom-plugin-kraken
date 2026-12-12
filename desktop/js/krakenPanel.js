@@ -16,6 +16,10 @@
       const years = tax.querySelector('[data-tax-years]')
       const openingBasis = tax.querySelector('[data-tax-opening-basis]')
       const marginNote = tax.querySelector('[data-tax-margin]')
+      const problems = tax.querySelector('[data-tax-problems]')
+      const problemRows = tax.querySelector('[data-tax-problems-rows]')
+      const problemTable = tax.querySelector('[data-tax-problems-table]')
+      const noProblems = tax.querySelector('[data-tax-problems-empty]')
       const portfolio = tax.querySelector('[data-tax-portfolio]')
       const cryptoTransfers = tax.querySelector('[data-tax-crypto-transfers]')
       const transferRows = tax.querySelector('[data-tax-crypto-transfers-rows]')
@@ -125,6 +129,15 @@
           openingBasis.hidden = !report.openingBasisReason
           openingBasis.textContent = openingBasis.hidden ? '' : `${tax.dataset.openingBasis} — ${report.openingBasisReason}`
           marginNote.hidden = report.marginReconciled !== true
+          problemRows.replaceChildren()
+          problems.hidden = !Array.isArray(report.problemTransactions)
+          if (!problems.hidden) {
+            noProblems.hidden = report.problemTransactions.length !== 0
+            problemTable.hidden = report.problemTransactions.length === 0
+            for (const problem of report.problemTransactions) {
+              appendRow(problemRows, [problem.date, problem.source, problem.type, problem.asset, problem.reason])
+            }
+          }
           portfolio.replaceChildren()
           details.replaceChildren()
           transferRows.replaceChildren()

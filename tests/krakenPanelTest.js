@@ -120,6 +120,10 @@ function renderTax(storage = new Map()) {
     '[data-tax-years]': rows(),
     '[data-tax-opening-basis]': { hidden: true },
     '[data-tax-margin]': { hidden: true },
+    '[data-tax-problems]': { hidden: true },
+    '[data-tax-problems-rows]': rows(),
+    '[data-tax-problems-empty]': { hidden: true },
+    '[data-tax-problems-table]': { hidden: true },
     '[data-tax-portfolio]': rows(),
     '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
     '[data-tax-crypto-transfers-rows]': rows(),
@@ -274,6 +278,30 @@ test('a successfully reconciled margin report displays its calculation caveat', 
   const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
   await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, marginReconciled: true } })
   assert.equal(ui.elements['[data-tax-margin]'].hidden, false)
+})
+
+test('problem transactions display their dates, sources, assets and precise rejection reasons', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, problemTransactions: [
+    { date: '26/04/2018 19:45:44', source: 'TradesHistory', type: 'buy', asset: 'XXBTZEUR', reason: 'missing ledger links' },
+    { date: '26/04/2018 19:45:44', source: 'Ledgers', type: 'margin', asset: 'ZEUR', reason: 'global reconciliation not validated' }
+  ] } })
+  assert.equal(ui.elements['[data-tax-problems]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-problems-table]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-problems-empty]'].hidden, true)
+  assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values.map(row => row.map(cell => cell.textContent)), [
+    ['26/04/2018 19:45:44', 'TradesHistory', 'buy', 'XXBTZEUR', 'missing ledger links'],
+    ['26/04/2018 19:45:44', 'Ledgers', 'margin', 'ZEUR', 'global reconciliation not validated']
+  ])
+})
+
+test('an empty problem list shows the cautious empty state rather than an empty table', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, problemTransactions: [] } })
+  assert.equal(ui.elements['[data-tax-problems]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-problems-table]'].hidden, true)
+  assert.equal(ui.elements['[data-tax-problems-empty]'].hidden, false)
+  assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
 })
 
 test('crypto transfers appear separately with quantities and fees in the asset unit', async () => {
