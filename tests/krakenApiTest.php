@@ -1125,8 +1125,8 @@ namespace Jeedom\Kraken {
         } finally {
             \log::$onMessage = null;
         }
-        expect('Bilan fiscal : recherches de cours traitées : 1 (indisponibles : 0).', $lastProgress,
-            'Le suivi exact contient le nombre de recherches de cours et d’indisponibilités pendant le calcul');
+        expect('Bilan fiscal : cours vérifiés : 1 — actif : XXBT, année : ' . $now->format('Y') . ' ; sans cours : 0.', $lastProgress,
+            'Le suivi exact contient le nombre de cours vérifiés, l’actif, l’année et les cours manquants');
         $finished = \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true);
         expect('done', $finished['status'], 'Le panneau récupère le résultat du travail en arrière-plan : ' . ($finished['error'] ?? ''));
         expect(100.0, array_sum(array_column($finished['report']['years'], 'deposits')), 'Le résultat conservé contient le bilan calculé');

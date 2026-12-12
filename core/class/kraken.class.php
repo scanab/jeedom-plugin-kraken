@@ -799,16 +799,21 @@ class kraken extends eqLogic
                 $quotesMissing++;
             }
             if (++$quotesChecked === 1 || $quotesChecked % 5 === 0) {
+                $quoteYear = (new DateTimeImmutable('@' . (int) $time))
+                    ->setTimezone(new DateTimeZone('Europe/Paris'))
+                    ->format('Y');
                 $publishProgress(sprintf(
-                    __('Bilan fiscal : recherches de cours traitées : %d (indisponibles : %d).', __FILE__),
+                    __('Bilan fiscal : cours vérifiés : %d — actif : %s, année : %s ; sans cours : %d.', __FILE__),
                     $quotesChecked,
+                    $asset,
+                    $quoteYear,
                     $quotesMissing
                 ));
             }
             return $rate;
         });
         log::add('kraken', 'debug', sprintf(
-            __('Bilan fiscal : calcul terminé en %.1f s, %d années affichées, %d recherches de cours dont %d indisponibles.', __FILE__),
+            __('Bilan fiscal : calcul terminé en %.1f s, %d années affichées, %d cours vérifiés dont %d sans cours.', __FILE__),
             microtime(true) - $startedAt,
             count($report['years']),
             $quotesChecked,
