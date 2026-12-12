@@ -145,8 +145,42 @@ $sale2018 = array_map(static function (stdClass $entry): stdClass {
     return $entry;
 }, $sale2019);
 [$fiscal, $historic] = TaxReport::summarize(array_reverse(array_merge($oldMovements, $sale2018)), $openingReportDate, true, $price)['years'];
-expect([500.0, [], null, 'incomplete', null], [$historic['proceeds'], $historic['sales'], $historic['gain'], $fiscal['status'], $fiscal['basis']],
-    'Une vente avant 2019 reste visible dans les mouvements, sans inventer le capital de départ ni appliquer le 2086');
+expect([500.0, [], null, 'noSales', 0.0], [$historic['proceeds'], $historic['sales'], $historic['gain'], $fiscal['status'], $fiscal['basis']],
+    'Une vente intégrale avant 2019 retire le coût de l’actif du capital de départ, sans appliquer le 2086 à la vente');
+
+$partialSale = [
+    movement('2018-07-01T10:00:00Z', 'P', 'trade', 'XXBT', '-0.25', '0.74', '0.01'),
+    movement('2018-07-01T10:00:00Z', 'P', 'trade', 'ZEUR', '150', '270'),
+];
+$report = TaxReport::summarize(array_reverse(array_merge($oldMovements, $partialSale)), $openingReportDate, true, $price);
+expect([188.7, null], [$report['years'][0]['basis'], $report['openingBasisReason']],
+    'Une vente partielle avec coût unitaire connu retire le coût des unités sorties, frais en crypto compris');
+$report = TaxReport::summarize(array_reverse(array_merge($oldMovements, $partialSale, [
+    movement('2019-01-02T10:00:00Z', 'S', 'trade', 'XXBT', '-0.37', '0.37'),
+    movement('2019-01-02T10:00:00Z', 'S', 'trade', 'ZEUR', '250', '520'),
+])), $openingReportDate, true, $price);
+expect(['exempt', 188.7, 94.35, 155.65], [$report['years'][0]['status'], $report['years'][0]['sales'][0]['basis'],
+    round($report['years'][0]['recovered'], 2), round($report['years'][0]['gain'], 2)],
+    'La première vente de 2019 utilise le capital reconstitué, pas le coût initial avant la vente de 2018');
+
+$secondPurchase = [
+    movement('2018-08-01T10:00:00Z', 'Q', 'trade', 'ZEUR', '-100', '170'),
+    movement('2018-08-01T10:00:00Z', 'Q', 'trade', 'XXBT', '0.5', '1.24'),
+];
+$mixedCosts = array_merge($oldMovements, $partialSale, $secondPurchase);
+$report = TaxReport::summarize(array_reverse(array_merge($mixedCosts, [
+    movement('2018-09-01T10:00:00Z', 'R', 'trade', 'XXBT', '-0.24', '1'),
+    movement('2018-09-01T10:00:00Z', 'R', 'trade', 'ZEUR', '70', '240'),
+])), $openingReportDate, true, $price);
+expect(['incomplete', null, 'Vente partielle avant 2019 : coût des unités restantes indéterminé (XXBT)'],
+    [$report['years'][0]['status'], $report['years'][0]['basis'], $report['openingBasisReason']],
+    'Une vente partielle à partir d’achats de coûts différents ne suppose pas une affectation des unités');
+$report = TaxReport::summarize(array_reverse(array_merge($mixedCosts, [
+    movement('2018-09-01T10:00:00Z', 'R', 'trade', 'XXBT', '-1.24', '0'),
+    movement('2018-09-01T10:00:00Z', 'R', 'trade', 'ZEUR', '400', '570'),
+])), $openingReportDate, true, $price);
+expect([0.0, null], [$report['years'][0]['basis'], $report['openingBasisReason']],
+    'Une liquidation intégrale ne laisse aucun coût ambigu à reporter');
 
 $oldExchange = [
     movement('2018-08-03T10:00:00Z', 'E', 'trade', 'XXBT', '-1', '0'),

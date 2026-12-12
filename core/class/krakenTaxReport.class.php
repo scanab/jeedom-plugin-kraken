@@ -49,6 +49,8 @@ final class TaxReport
 
         $balances = [];
         $basis = 0.0;
+        $openingCosts = [];
+        $openingBasisReason = null;
         $historyProblem = null;
         $balanceProblem = null;
         $basisProblem = null;
@@ -57,6 +59,19 @@ final class TaxReport
         $cryptoTransfers = [];
         foreach (range($firstYear, $currentYear) as $year) {
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
+            if ($year === self::FIRST_TAX_YEAR) {
+                foreach ($openingCosts as $asset => $cost) {
+                    if ($cost['total'] === null) {
+                        $basisProblem = $basisProblem ?? sprintf(
+                            __('Vente partielle avant 2019 : coût des unités restantes indéterminé (%s)', __FILE__),
+                            $asset
+                        );
+                    } else {
+                        $basis += $cost['total'];
+                    }
+                }
+                $openingBasisReason = $historyProblem ?? $basisProblem;
+            }
             $row = ['year' => $year, 'provisional' => $year === $currentYear, 'deposits' => 0.0, 'withdrawals' => 0.0,
                 'purchases' => 0.0, 'proceeds' => 0.0, 'fees' => 0.0, 'sales' => [], 'gain' => null, 'recovered' => null,
                 'basis' => null, 'value' => null, 'valueReason' => null, 'partialValue' => null, 'missingRates' => [],
@@ -95,14 +110,29 @@ final class TaxReport
                     if (self::isEuro($out)) {
                         $cost = -$out->amount + $out->fee;
                         $row['purchases'] += $cost;
-                        $basis += $cost;
+                        if ($fiscalYear) {
+                            $basis += $cost;
+                        } else {
+                            $unitCost = $cost / $in->amount;
+                            $previous = $openingCosts[$in->asset] ?? ['total' => 0.0, 'unit' => $unitCost];
+                            $openingCosts[$in->asset] = [
+                                'total' => $previous['total'] === null ? null : $previous['total'] + $cost,
+                                'unit' => $previous['unit'] === $unitCost ? $unitCost : null,
+                            ];
+                        }
                     } elseif (self::isEuro($in)) {
                         $price = $in->amount / -$out->amount;
                         $fee = $in->fee + $out->fee * $price;
                         $row['proceeds'] += $in->amount - $fee;
                         $row['fees'] += $fee;
                         if (!$fiscalYear) {
-                            $basisProblem = $basisProblem ?? __('Capital au 01/01/2019 à reconstituer : vente antérieure', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
+                            if ($out->balance === 0.0) {
+                                unset($openingCosts[$out->asset]);
+                            } elseif (isset($openingCosts[$out->asset])) {
+                                $remaining = &$openingCosts[$out->asset];
+                                $remaining['total'] = $remaining['unit'] === null ? null : $remaining['unit'] * $out->balance;
+                                unset($remaining);
+                            }
                             $balances = $after;
                             continue;
                         }
@@ -179,6 +209,7 @@ final class TaxReport
             }
         }
         return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true)),
+            'openingBasisReason' => $openingBasisReason,
             'cryptoTransfers' => array_reverse($cryptoTransfers)];
     }
 

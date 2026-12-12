@@ -184,7 +184,8 @@ $escape = static function (string $text): string {
              data-partial-value="{{Sous-total estimé}}"
              data-missing-rates="{{Actifs sans cours EUR}}"
              data-chart-source="{{graphique historique Kraken, cours journalier}}"
-             data-no-sales="{{Aucune cession repérée}}"
+             data-no-sales="{{Aucune vente en EUR repérée sur Kraken}}"
+             data-opening-basis="{{Capital de départ au 01/01/2019 à reconstituer}}"
              data-incomplete="{{Données incomplètes}}"
              data-unconfirmed="{{Périmètre du foyer non confirmé}}"
              data-exempt="{{Exonération : détail des cessions au 2086}}"
@@ -214,7 +215,7 @@ $escape = static function (string $text): string {
             <li>{{Sont couverts les achats Spot payés en euros (frais d’achat compris), les ventes Spot contre euros, y compris les opérations instantanées à deux écritures appariées, et les échanges crypto-crypto sans soulte ni frais. Les transferts de crypto, paiements, autres devises, marge, dérivés, Earn et récompenses ne sont pas traités.}}</li>
             <li>{{Pour les cessions, le cours d’exécution valorise l’actif vendu. Pour les autres actifs, on utilise la dernière transaction publique Kraken sur une paire directe en EUR, au plus une minute avant la cession.}}</li>
             <li>{{Une opération non prise en charge ou une valorisation de cession manquante bloque le calcul fiscal de l’année et des suivantes. Les montants repérés dans le registre restent visibles mais peuvent être partiels. L’année en cours est provisoire.}}</li>
-            <li>{{Si l’historique avant 2019 ne contient que des acquisitions crypto prises en charge contre euros, leurs coûts entrent dans le capital de départ. Une vente ou un échange crypto-crypto avant 2019 nécessite de reconstituer le prix d’acquisition des actifs détenus au 1er janvier 2019 ; le plugin ne l’estime pas automatiquement.}}</li>
+            <li>{{Le capital au 1er janvier 2019 ne retient que le coût des cryptos encore détenues. Les ventes contre euros sont traitées lorsque le coût restant est déterminable. Une vente partielle avec plusieurs coûts unitaires possibles ou un échange crypto-crypto avant 2019 peut empêcher cette reconstitution.}}</li>
             <li>{{Si Kraken limite les requêtes ou que le registre est trop volumineux pour être lu en entier dans le délai imparti, aucun bilan partiel n’est affiché.}}</li>
         </ul>
         <?php if ($wallets === []) { ?>
@@ -243,6 +244,7 @@ $escape = static function (string $text): string {
             <p data-tax-status role="status"></p>
             <div data-tax-results hidden>
                 <h4>{{Cessions et estimation fiscale depuis 2019 (EUR)}}</h4>
+                <p class="alert alert-warning" data-tax-opening-basis hidden></p>
                 <div class="table-responsive"><table class="table table-condensed table-striped">
                     <thead><tr><th>{{Année}}</th><th>{{Cessions nettes repérées}}</th><th>{{Frais de cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte net}}</th><th>{{Indication déclarative à vérifier}}</th></tr></thead>
                     <tbody data-tax-years></tbody>

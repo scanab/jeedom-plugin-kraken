@@ -118,6 +118,7 @@ function renderTax(storage = new Map()) {
     '[data-tax-progress]': { hidden: true },
     '[data-tax-results]': { hidden: true },
     '[data-tax-years]': rows(),
+    '[data-tax-opening-basis]': { hidden: true },
     '[data-tax-portfolio]': rows(),
     '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
     '[data-tax-crypto-transfers-rows]': rows(),
@@ -134,6 +135,7 @@ function renderTax(storage = new Map()) {
     querySelector: selector => selector === '#krakenPanelTax' ? tax : null,
     querySelectorAll: () => []
   }
+  Object.assign(tax.dataset, { openingBasis: 'opening basis', noSales: 'no EUR sales', incomplete: 'incomplete' })
   vm.runInNewContext(script, {
     document: { getElementById: () => panel },
     jeedomUI: { setHistoryModalHandler() {} },
@@ -253,6 +255,18 @@ test('pre-2019 movements appear in the portfolio but not in the tax estimates', 
   assert.deepEqual(portfolioYears[1].map(cell => cell.textContent),
     ['2018', '500,00', '50,00', '450,00', '400,00', '200,00', 'before 2086', 'subtotal : 650,00 — missing rates : ETH.S, XYZ (Kraken chart (daily))'])
   assert.equal(ui.elements['[data-tax-crypto-transfers]'].hidden, true)
+})
+
+test('an opening basis blocker is shown once without hiding the absence of identified sales', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  const reason = 'unsupported margin'
+  const year = { ...taxReport.years[0], status: 'incomplete', reason }
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, openingBasisReason: reason,
+    years: [year, { ...year, year: 2025, reason: 'later blocker' }] } })
+  assert.equal(ui.elements['[data-tax-opening-basis]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-opening-basis]'].textContent, 'opening basis — unsupported margin')
+  assert.deepEqual(ui.elements['[data-tax-years]'].values.map(row => row.at(-1).textContent),
+    ['no EUR sales', 'no EUR sales — later blocker'])
 })
 
 test('crypto transfers appear separately with quantities and fees in the asset unit', async () => {

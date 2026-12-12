@@ -14,6 +14,7 @@
       const button = form.querySelector('button')
       const results = tax.querySelector('[data-tax-results]')
       const years = tax.querySelector('[data-tax-years]')
+      const openingBasis = tax.querySelector('[data-tax-opening-basis]')
       const portfolio = tax.querySelector('[data-tax-portfolio]')
       const cryptoTransfers = tax.querySelector('[data-tax-crypto-transfers]')
       const transferRows = tax.querySelector('[data-tax-crypto-transfers-rows]')
@@ -120,6 +121,8 @@
             throw new Error(tax.dataset.error)
           }
           years.replaceChildren()
+          openingBasis.hidden = !report.openingBasisReason
+          openingBasis.textContent = openingBasis.hidden ? '' : `${tax.dataset.openingBasis} — ${report.openingBasisReason}`
           portfolio.replaceChildren()
           details.replaceChildren()
           transferRows.replaceChildren()
@@ -135,7 +138,8 @@
           for (const year of report.years) {
             const label = year.year + (year.provisional ? ` (${tax.dataset.provisional})` : '')
             const historical = year.status === 'historical'
-            const portfolioLabel = historical && year.reason ? `${label} — ${year.reason}` : label
+            const reason = year.reason === report.openingBasisReason ? null : year.reason
+            const portfolioLabel = historical && reason ? `${label} — ${reason}` : label
             let value = year.value === null && year.valueReason ? `${tax.dataset.unavailable} — ${year.valueReason}` : money(year.value)
             if (year.missingRates?.length) {
               const estimate = year.partialValue === null ? tax.dataset.unavailable : `${tax.dataset.partialValue} : ${money(year.partialValue)}`
@@ -147,9 +151,11 @@
             appendRow(portfolio, [portfolioLabel, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
               money(year.purchases), money(year.proceeds), historical ? tax.dataset.beforeTaxRegime : money(year.basis), value])
             if (historical) continue
-            const outcome = tax.dataset[year.status] || tax.dataset.error
+            const outcome = !year.sales.length && (year.status === 'noSales' || year.status === 'incomplete')
+              ? tax.dataset.noSales
+              : tax.dataset[year.status] || tax.dataset.error
             appendRow(years, [label, money(year.proceeds), money(year.fees), money(year.recovered), money(year.gain),
-              year.reason ? `${outcome} — ${year.reason}` : outcome])
+              reason ? `${outcome} — ${reason}` : outcome])
             if (year.sales.length === 0) continue
             const detail = document.createElement('details')
             const summary = document.createElement('summary')
