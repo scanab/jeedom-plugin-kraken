@@ -1057,12 +1057,42 @@ namespace Jeedom\Kraken {
             fclose($taxLock);
         }
         $jobRequests = [];
+        $now = new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris'));
+        $purchaseTime = $now->setDate((int) $now->format('Y'), 1, 1)->setTime(0, 0)->getTimestamp();
         expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'La consultation initiale sans bilan ne lance aucune tâche');
-        $GLOBALS['reply'] = static function ($url) use (&$jobRequests): string {
+        $GLOBALS['reply'] = static function ($url) use (&$jobRequests, $purchaseTime): string {
             $jobRequests[] = $url;
-            $joined = \kraken::startAnnualTaxReportJob('5', true);
-            expect('running', $joined['status'], 'Une nouvelle demande rejoint le travail lancé, même pendant un appel Kraken');
-            return '{"error":[],"result":{"ledger":{"deposit":{"refid":"D","time":1735689600,"type":"deposit","subtype":"","aclass":"currency","asset":"ZEUR","amount":"100","fee":"0","balance":"100"}},"cursor":{},"count":null}}';
+            $job = \kraken::getAnnualTaxReportJob('5', '', true);
+            if ($url === 'https://api.kraken.com/0/private/Ledgers') {
+                $body = json_decode($GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], true, 512, JSON_THROW_ON_ERROR);
+                $entry = static function (string $refid, int $time, string $type, string $asset, string $amount, string $balance): array {
+                    return compact('refid', 'time', 'type', 'asset', 'amount', 'balance') + ['aclass' => 'currency', 'subtype' => '', 'fee' => '0'];
+                };
+                if (!isset($body['cursor'])) {
+                    $joined = \kraken::startAnnualTaxReportJob('5', true);
+                    expect('running', $joined['status'], 'Une nouvelle demande rejoint le travail lancé, même pendant un appel Kraken');
+                    expect('Bilan fiscal : début de la lecture du registre Kraken.', $joined['progress'] ?? null, 'La lecture du registre est annoncée avant la première page');
+                    $ledger = [
+                        'receive' => $entry('A', $purchaseTime, 'receive', 'XXBT', '1', '1'),
+                        'spend' => $entry('A', $purchaseTime, 'spend', 'ZEUR', '-100', '0'),
+                    ];
+                    $cursor = ['next' => 'next+page='];
+                } else {
+                    expect('Bilan fiscal : page 1 lue, écritures cumulées : 2.', $job['progress'] ?? null, 'La dernière page lue est consultable sans identifiant de suivi');
+                    expect(false, array_key_exists('progress', \kraken::getAnnualTaxReportJob('5', '', false)),
+                        'Le détail de progression n’est pas renvoyé pour un autre périmètre');
+                    $ledger = ['deposit' => $entry('D', $purchaseTime - 1, 'deposit', 'ZEUR', '100', '100')];
+                    $cursor = new \stdClass();
+                }
+                return json_encode(['error' => [], 'result' => ['ledger' => $ledger, 'cursor' => $cursor, 'count' => null]], JSON_THROW_ON_ERROR);
+            }
+            if ($url === 'https://api.kraken.com/0/public/AssetPairs') {
+                expect('Bilan fiscal : registre complet (pages lues : 2, écritures : 3). Début du calcul annuel et des valorisations.',
+                    \kraken::getAnnualTaxReportJob('5', $job['jobId'], true)['progress'] ?? null, 'Le calcul des valorisations est annoncé avec le total des pages');
+                return '{"error":[],"result":{"XXBTZEUR":{"aclass_base":"currency","base":"XXBT","quote":"ZEUR","wsname":"XBT/EUR"}}}';
+            }
+            expect(true, strpos($url, 'https://api.kraken.com/0/public/Trades?') === 0, 'Seuls les appels nécessaires au bilan sont effectués');
+            return '{"error":[],"result":{"XXBTZEUR":[]}}';
         };
         $queued = \kraken::startAnnualTaxReportJob('5', true);
         expect('pending', $queued['status'], 'Le lancement HTTP retourne avant de lire le registre');
@@ -1078,14 +1108,26 @@ namespace Jeedom\Kraken {
         } catch (\RuntimeException $e) {
             expect(true, strpos($e->getMessage(), 'une autre confirmation') !== false, 'Le périmètre fiscal de la tâche reste immuable');
         }
-        \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
+        $lastProgress = null;
+        \log::$onMessage = static function (string $message) use ($queued, &$lastProgress): void {
+            if (strpos($message, 'Bilan fiscal : calcul terminé') === 0) {
+                $lastProgress = \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true)['progress'] ?? null;
+            }
+        };
+        try {
+            \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
+        } finally {
+            \log::$onMessage = null;
+        }
+        expect('Bilan fiscal : recherches de cours traitées : 1 (indisponibles : 1).', $lastProgress,
+            'Le suivi exact contient le nombre de recherches de cours et d’indisponibilités pendant le calcul');
         $finished = \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true);
         expect('done', $finished['status'], 'Le panneau récupère le résultat du travail en arrière-plan : ' . ($finished['error'] ?? ''));
         expect(100.0, array_sum(array_column($finished['report']['years'], 'deposits')), 'Le résultat conservé contient le bilan calculé');
         expect($finished, \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true), 'Une lecture répétée du résultat ne déclenche aucun calcul');
         expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'Un bilan terminé n’est pas confondu avec un travail en cours au chargement');
         \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
-        expect(1, count($jobRequests), 'Un lancement répété du même worker ne relit pas le registre');
+        expect(4, count($jobRequests), 'Les consultations de progression et un lancement répété ne font aucun appel Kraken supplémentaire');
         try {
             \kraken::getAnnualTaxReportJob('5', $queued['jobId'], false);
             throw new \LogicException('Le suivi ne doit pas exposer un résultat avec un autre périmètre.');

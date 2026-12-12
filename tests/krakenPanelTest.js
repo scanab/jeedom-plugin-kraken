@@ -122,7 +122,7 @@ function renderTax(storage = new Map()) {
     '[data-tax-details]': { replaceChildren() {} }
   }
   const tax = {
-    dataset: { loading: 'loading', following: 'following', otherScope: 'other scope', error: 'failed', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
+    dataset: { loading: 'loading', queued: 'queued', following: 'following', otherScope: 'other scope', error: 'failed', unavailable: 'unavailable', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated' },
     querySelector: selector => elements[selector]
   }
   const panel = {
@@ -184,9 +184,14 @@ test('fiscal polling keeps progress visible and displays the completed backgroun
   assert.equal(progress.hidden, false)
   await ui.reply({ jobId: 'job1', status: 'pending' })
   assert.equal(progress.hidden, false)
-  assert.equal(elements['[data-tax-status]'].textContent, 'following')
+  assert.equal(elements['[data-tax-status]'].textContent, 'queued')
   await ui.tick()
-  await ui.reply({ jobId: 'job1', status: 'running' })
+  await ui.reply({ jobId: 'job1', status: 'running', progress: 'Page 8 lue, écritures cumulées : 400.' })
+  assert.equal(elements['[data-tax-status]'].textContent, 'Page 8 lue, écritures cumulées : 400.')
+  assert.equal(progress.hidden, false)
+  await ui.tick()
+  await ui.reply({ jobId: 'job1', status: 'running', progress: '5 recherches de cours traitées.' })
+  assert.equal(elements['[data-tax-status]'].textContent, '5 recherches de cours traitées.')
   assert.equal(progress.hidden, false)
   await ui.tick()
   await ui.reply({ jobId: 'job1', status: 'done', report: taxReport })
@@ -195,12 +200,14 @@ test('fiscal polling keeps progress visible and displays the completed backgroun
     { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0' },
     { action: 'startAnnualTaxReport', walletId: '5', exclusive: '0' },
     { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0', jobId: 'job1' },
+    { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0', jobId: 'job1' },
     { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '0', jobId: 'job1' }
   ])
   const row = elements['[data-tax-years]'].values[0].map(cell => cell.textContent)
   assert.equal(row[0], '2026 (provisional)')
   assert.deepEqual(row.slice(-3), ['unavailable', 'unavailable', 'unconfirmed'])
   assert.equal(elements['[data-tax-results]'].hidden, false)
+  assert.equal(elements['[data-tax-status]'].textContent, `calculated ${taxReport.asOf} (Europe/Paris)`)
   assert.equal(progress.hidden, true)
   assert.equal(elements['#krakenTaxWallet'].disabled, false)
   assert.equal(elements['#krakenTaxExclusive'].disabled, false)
@@ -216,6 +223,7 @@ test('a failed status request can resume the same completed job instead of start
   await ui.reply(null)
   const first = ui.submit()
   await ui.reply({ jobId: 'job1', status: 'running' })
+  assert.equal(ui.elements['[data-tax-status]'].textContent, 'following')
   await ui.tick()
   ui.respond.shift()({ ok: false })
   await first
@@ -260,8 +268,9 @@ test('background errors are displayed and clear the identifier so an explicit re
 
 test('loading a panel follows an existing compatible calculation and shows progress without launching a job', async () => {
   const ui = renderTax()
-  await ui.reply({ jobId: 'job1', status: 'running', exclusive: false })
+  await ui.reply({ jobId: 'job1', status: 'running', exclusive: false, progress: 'Page 3 lue.' })
   assert.equal(ui.elements['[data-tax-progress]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-status]'].textContent, 'Page 3 lue.')
   assert.equal(ui.button.disabled, true)
   await ui.tick()
   await ui.reply({ jobId: 'job1', status: 'done', report: taxReport })

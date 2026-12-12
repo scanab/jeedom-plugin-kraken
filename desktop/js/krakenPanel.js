@@ -98,7 +98,9 @@
           sessionStorage.setItem(storageKey, job.jobId)
           while (job.status === 'pending' || job.status === 'running') {
             if (current !== request || !panel.isConnected) return
-            status.textContent = tax.dataset.following
+            const message = job.status === 'pending' ? tax.dataset.queued
+              : (typeof job.progress === 'string' && job.progress ? job.progress : tax.dataset.following)
+            if (status.textContent !== message) status.textContent = message
             await new Promise(resolve => setTimeout(resolve, 2000))
             if (current !== request || !panel.isConnected) return
             job = await queryJob('getAnnualTaxReportStatus', job.jobId)
