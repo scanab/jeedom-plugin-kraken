@@ -15,6 +15,7 @@
   const addPriceCommand = document.getElementById('krakenAddPriceCommand')
   const table = document.getElementById('table_cmd')
   const commandRow = document.getElementById('krakenCommandRow')
+  const currencyNamesUnavailable = '{{Libellés Kraken indisponibles. Seuls les codes sont affichés.}}'
   const pricePrefix = 'price:'
   const commandTypeLabels = new Map([
     ['action/other', '{{Action / Défaut}}'],
@@ -24,6 +25,17 @@
   let quoteRequest = 0
   let marketRequest = 0
   let assetRequest = 0
+
+  function currencyLabel(symbol, names) {
+    const name = names?.[symbol]
+    return typeof name === 'string' && name !== symbol ? `${symbol} - ${name}` : symbol
+  }
+
+  function hasCurrencyResult(data) {
+    const result = data?.result
+    return data?.state === 'ok' && Array.isArray(result?.symbols)
+      && (result.names === null || (typeof result.names === 'object' && !Array.isArray(result.names)))
+  }
 
   function updateEquipmentFields() {
     const isValuation = type.value === 'valuation'
@@ -51,7 +63,8 @@
     status.textContent = status.dataset.loading
     try {
       let data
-      for (let attempt = 0; attempt < 5; attempt++) {
+      const maxAttempts = 5
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', {
           method: 'POST',
           body: new URLSearchParams({ action: 'getQuoteCurrencies', walletId: wallet.value })
@@ -59,27 +72,26 @@
         if (!response.ok) throw new Error(status.dataset.error)
         data = await response.json()
         if (request !== quoteRequest || !select.isConnected) return
-        if (data.state === 'ok' && Array.isArray(data.result)) break
+        if (hasCurrencyResult(data)) break
 
         const errorMessage = typeof data.result === 'string'
           ? new DOMParser().parseFromString(data.result, 'text/html').body.textContent.trim()
           : status.dataset.error
-        if (!/actualisation Kraken est déjà en cours/i.test(errorMessage) || attempt === 4) {
+        if (!/actualisation Kraken est déjà en cours/i.test(errorMessage) || attempt === maxAttempts - 1) {
           throw new Error(errorMessage || status.dataset.error)
         }
         status.textContent = status.dataset.busy
         await new Promise(resolve => setTimeout(resolve, 500 * (2 ** attempt)))
       }
-      if (data.state !== 'ok' || !Array.isArray(data.result)) throw new Error(status.dataset.error)
-
-      const quotes = new Set(data.result)
+      const { symbols, names } = data.result
+      const quotes = new Set(symbols)
       if (savedQuote) quotes.add(savedQuote)
       select.options.length = 1
       for (const symbol of Array.from(quotes).sort()) {
-        select.add(new Option(symbol, symbol))
+        select.add(new Option(currencyLabel(symbol, names), symbol))
       }
       select.value = savedQuote || ''
-      status.textContent = data.result.length === 0 ? status.dataset.empty : ''
+      status.textContent = symbols.length === 0 ? status.dataset.empty : (names === null ? currencyNamesUnavailable : '')
     } catch (error) {
       if (request === quoteRequest && select.isConnected) {
         status.textContent = error.message || status.dataset.error
@@ -95,7 +107,7 @@
     })
     if (!response.ok) throw new Error(error)
     const data = await response.json()
-    if (data.state === 'ok' && Array.isArray(data.result)) return data.result
+    if (hasCurrencyResult(data)) return data.result
     const message = typeof data.result === 'string'
       ? new DOMParser().parseFromString(data.result, 'text/html').body.textContent.trim()
       : ''
@@ -114,15 +126,15 @@
 
     priceCurrencyStatus.textContent = '{{Chargement des devises disponibles…}}'
     try {
-      const symbols = await fetchMarketCurrencies()
+      const { symbols, names } = await fetchMarketCurrencies()
       if (request !== marketRequest || !priceCurrency.isConnected) return
       const selected = priceCurrency.value
       priceCurrency.options.length = 1
       for (const symbol of Array.from(new Set([...symbols, selected].filter(Boolean))).sort()) {
-        priceCurrency.add(new Option(symbol, symbol))
+        priceCurrency.add(new Option(currencyLabel(symbol, names), symbol))
       }
       priceCurrency.value = selected
-      priceCurrencyStatus.textContent = ''
+      priceCurrencyStatus.textContent = names === null ? currencyNamesUnavailable : ''
     } catch (error) {
       if (request === marketRequest && priceCurrency.isConnected) priceCurrencyStatus.textContent = error.message
     }
@@ -149,7 +161,7 @@
     addPriceCommand.disabled = true
     priceCommandStatus.textContent = '{{Chargement des actifs disponibles…}}'
     try {
-      const symbols = await fetchMarketCurrencies(currency)
+      const { symbols, names } = await fetchMarketCurrencies(currency)
       if (!isCurrent()) return
       const tracked = trackedPrices()
       const choices = symbols.filter(symbol => !tracked.has(pricePrefix + symbol))
@@ -157,11 +169,11 @@
         priceCommandStatus.textContent = '{{Aucun autre actif disponible pour cette devise.}}'
         return
       }
-      priceCommandStatus.textContent = ''
+      priceCommandStatus.textContent = names === null ? currencyNamesUnavailable : ''
       jeeDialog.prompt({
         title: '{{Choisir un actif à suivre}}',
         inputType: 'select',
-        inputOptions: choices.map(symbol => ({ text: symbol, value: symbol }))
+        inputOptions: choices.map(symbol => ({ text: currencyLabel(symbol, names), value: symbol }))
       }, symbol => {
         if (!symbol || !isCurrent() || trackedPrices().has(pricePrefix + symbol)) return
         window.addCmdToTable({

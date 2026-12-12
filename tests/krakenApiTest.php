@@ -143,6 +143,7 @@ namespace {
 
 namespace Jeedom\Kraken {
     require_once __DIR__ . '/../core/class/kraken.class.php';
+    require_once __DIR__ . '/../core/class/krakenCurrencyNames.class.php';
 
     // Remplace le transport cURL : aucun appel réseau, aucune clé réelle.
     function curl_init($url) {
@@ -990,6 +991,38 @@ namespace Jeedom\Kraken {
     expect(true, strpos($renderPanel(), 'Le portefeuille source est indisponible.') !== false,
         'La lecture de la valorisation ne donne pas accès aux soldes du portefeuille source');
     expect(2, count($requests), 'Consulter le panneau ne lance aucun appel à Kraken');
+
+    $symbols = ['BTC', 'ETH', 'NEW-ASSET', 'USD'];
+    $GLOBALS['status'] = 200;
+    $GLOBALS['reply'] = json_encode(['components' => [
+        ['id' => 'funding', 'name' => 'Digital Currency Funding', 'group' => true],
+        ['id' => 'payments', 'name' => 'Payment Methods', 'group' => true],
+        ['group_id' => 'funding', 'name' => 'Nouvel actif (NEW-ASSET) - Ethereum'],
+        ['group_id' => 'funding', 'name' => 'Nouvel actif (NEW-ASSET) - Solana'],
+        ['group_id' => 'funding', 'name' => 'Nouveau libellé (ETH)'],
+        ['group_id' => 'funding', 'name' => 'Autre actif (BTC)'],
+        ['group_id' => 'funding', 'name' => 'Bitcoin (BTC)'],
+        ['group_id' => 'payments', 'name' => 'US Dollar (USD) - Domestic'],
+        ['group_id' => 'institutional', 'name' => 'Faux actif (NOT-ASSET)'],
+        ['group_id' => 'funding', 'name' => '<i>Invalide</i> (INVALID)'],
+    ]], JSON_THROW_ON_ERROR);
+    $list = CurrencyNames::describe($symbols);
+    expect($symbols, $list['symbols'], 'Les codes sélectionnables ne dépendent pas des libellés');
+    expect(['NEW-ASSET' => 'Nouvel actif', 'ETH' => 'Nouveau libellé', 'USD' => 'US Dollar'],
+        (array) $list['names'], 'Seuls les noms valides et non ambigus sont proposés');
+    expect('https://status.kraken.com/api/v2/components.json', $GLOBALS['requestUrl'], 'Mise à jour par l’API publique de statut');
+    expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Aucune clé API n’est envoyée');
+
+    $GLOBALS['reply'] = json_encode(['components' => [
+        ['id' => 'funding', 'name' => 'Digital Currency Funding', 'group' => true],
+        ['group_id' => 'funding', 'name' => 'Ethereum (ETH)'],
+    ]], JSON_THROW_ON_ERROR);
+    expect(['ETH' => 'Ethereum'], (array) CurrencyNames::describe($symbols)['names'], 'Chaque chargement lit les libellés actuels');
+
+    \log::$messages = [];
+    $GLOBALS['status'] = 503;
+    expect(['symbols' => $symbols, 'names' => null], CurrencyNames::describe($symbols), 'La liste reste utilisable si le statut est indisponible');
+    expect([['kraken', 'warning', 'Kraken a répondu avec le statut HTTP : 503']], \log::$messages, 'L’échec des libellés est journalisé');
 
     echo "Tests Kraken OK.\n";
 }

@@ -111,10 +111,27 @@ final class Api
 
     private static function request(string $path, array $options = [], string $permissionMessage = ''): stdClass
     {
+        return self::readResponse(self::requestBody('https://api.kraken.com' . $path, $options), $permissionMessage);
+    }
+
+    public static function getStatusComponents(): array
+    {
+        $data = json_decode(self::requestBody('https://status.kraken.com/api/v2/components.json', [
+            CURLOPT_CONNECTTIMEOUT => 2,
+            CURLOPT_TIMEOUT => 5,
+        ]));
+        if (!is_array($data->components ?? null)) {
+            throw new RuntimeException(__('La liste des composants Kraken est invalide.', __FILE__));
+        }
+        return $data->components;
+    }
+
+    private static function requestBody(string $url, array $options): string
+    {
         if (!extension_loaded('curl')) {
             throw new RuntimeException(__('L’extension PHP cURL est requise.', __FILE__));
         }
-        $curl = curl_init('https://api.kraken.com' . $path);
+        $curl = curl_init($url);
         if ($curl === false) {
             throw new RuntimeException(__('Impossible d’initialiser la connexion à Kraken.', __FILE__));
         }
@@ -134,7 +151,7 @@ final class Api
             if ($status !== 200) {
                 throw new RuntimeException(__('Kraken a répondu avec le statut HTTP :', __FILE__) . ' ' . $status);
             }
-            return self::readResponse($response, $permissionMessage);
+            return $response;
         } finally {
             curl_close($curl);
         }

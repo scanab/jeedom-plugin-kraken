@@ -24,6 +24,7 @@ Vous pouvez vous arrêter au portefeuille si vous voulez seulement consulter vos
 ## Configuration du plugin
 
 Dans **Plugins → Gestion des plugins → Kraken**, la section **Configuration** affiche le numéro de version du plugin, suivi de **(beta)** si Jeedom identifie l’installation comme bêta.
+
 Dans **Plugins → Gestion des plugins → Kraken**, cochez **Afficher le panneau desktop** et sauvegardez si vous voulez accéder aux graphiques. Cette option est décochée par défaut. Après avoir rechargé Jeedom, ouvrez **Accueil → Kraken**. Le [panneau Kraken](#panneau-kraken) nécessite une valorisation active et ne déclenche aucun appel à Kraken.
 
 ## Onglet Équipement
@@ -64,6 +65,8 @@ La répartition relit les soldes à son propre rythme et reprend l’unité de l
 3. Activez l’équipement pour recevoir les cotations. Par exemple, **Cours BTC** indique combien vaut **1 BTC** dans la devise de référence. Les cours sont historisés par défaut et vous pouvez retirer les commandes que vous ne souhaitez plus suivre.
 
 La liste est construite à partir des marchés Kraken. Le plugin utilise le dernier cours connu, en privilégiant une paire directe. Si une conversion intermédiaire est nécessaire, le cours est une estimation. Si un cours devient indisponible, sa dernière valeur est conservée et l’erreur est signalée. Pour ne pas mélanger les unités dans un même historique, créez un équipement distinct par devise de référence.
+
+Les listes de devises et d’actifs récupèrent les noms en direct auprès de `status.kraken.com`, sans clé API. Elles affichent par exemple **EUR - Euro** ou **BTC - Bitcoin**. Si aucun nom n’est disponible ou que l’API de statut ne répond pas, les actifs restent sélectionnables par leur code.
 
 ### Auto-actualisation et ordre des commandes
 
