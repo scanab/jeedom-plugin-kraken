@@ -72,6 +72,8 @@ namespace {
         public function postToHtml($_version, $_html) {
             return $_html;
         }
+
+        public function save() {}
     }
 
     class jeedom {
@@ -90,6 +92,11 @@ namespace {
         public static function set($key, $value, $lifetime = 0) { self::$values[$key] = $value; }
         public static function byKey($key) { $cache = new self(); $cache->key = $key; return $cache; }
         public function getValue($default = '') { return self::$values[$this->key] ?? $default; }
+    }
+
+    class history {
+        public static $removed = [];
+        public static function removes($cmdId, $startTime = null, $endTime = null) { self::$removed[] = $cmdId; }
     }
 
     class cron {
@@ -148,6 +155,7 @@ namespace {
         public $type;
         public $subType;
         public $value;
+        public $eventDate;
 
         public function getId() { return $this->id; }
         public function getOrder() { return $this->order; }
@@ -169,7 +177,7 @@ namespace {
         public function getType() { return $this->type; }
         public function setSubType($subType) { $this->subType = $subType; }
         public function getSubType() { return $this->subType; }
-        public function event($value) { $this->value = $value; }
+        public function event($value, $datetime = null) { $this->value = $value; $this->eventDate = $datetime; }
         public function save() {
             $this->preSave();
             $equipment = $this->getEqLogic();
@@ -653,6 +661,62 @@ namespace Jeedom\Kraken {
             }
         }
     };
+
+    $taxEquipment = clone $equipment;
+    $taxEquipment->id = 21;
+    $taxEquipment->config = ['equipmentType' => 'taxReport', 'taxWalletId' => '22'];
+    $taxEquipment->commands = [];
+    \eqLogic::$equipments[21] = $taxEquipment;
+    $taxEquipment->postSave();
+    expect([
+        ['action', 'recalculate_tax_report'],
+        ['info', 'numeric', 1],
+    ], [
+        [$taxEquipment->getCmd('action', 'recalculate_tax_report')->type, $taxEquipment->getCmd('action', 'recalculate_tax_report')->getLogicalId()],
+        [$taxEquipment->getCmd('info', 'tax_history:year_end_value')->type,
+            $taxEquipment->getCmd('info', 'tax_history:year_end_value')->getSubType(),
+            $taxEquipment->getCmd('info', 'tax_history:year_end_value')->getIsHistorized()],
+    ], 'Un équipement fiscal crée une commande de recalcul explicite et des commandes numériques historisées');
+    $storeTaxReport = new \ReflectionMethod(\kraken::class, 'storeTaxReport');
+    if (PHP_VERSION_ID < 80100) {
+        $storeTaxReport->setAccessible(true);
+    }
+    $storeTaxReport->invoke($taxEquipment, [
+        'asOf' => '01/03/2026 12:00:00',
+        'years' => [[
+            'year' => 2025, 'provisional' => false, 'value' => 1200.0, 'basis' => 700.0,
+            'proceeds' => 300.0, 'gain' => 25.0, 'status' => 'profit',
+            'sales' => [[
+                'date' => '02/06/2025 14:30:00', 'portfolio' => 1100.0, 'net' => 100.0,
+                'basis' => 700.0, 'recovered' => 70.0, 'gain' => 30.0,
+            ]],
+        ]],
+    ]);
+    expect([
+        [1200.0, '2025-12-31 23:59:59'],
+        [25.0, '2025-12-31 23:59:59'],
+        [1100.0, '2025-06-02 14:30:00'],
+        [30.0, '2025-06-02 14:30:00'],
+        true,
+    ], [
+        [$taxEquipment->getCmd('info', 'tax_history:year_end_value')->value,
+            $taxEquipment->getCmd('info', 'tax_history:year_end_value')->eventDate],
+        [$taxEquipment->getCmd('info', 'tax_history:year_end_gain')->value,
+            $taxEquipment->getCmd('info', 'tax_history:year_end_gain')->eventDate],
+        [$taxEquipment->getCmd('info', 'tax_history:sale_portfolio')->value,
+            $taxEquipment->getCmd('info', 'tax_history:sale_portfolio')->eventDate],
+        [$taxEquipment->getCmd('info', 'tax_history:sale_gain')->value,
+            $taxEquipment->getCmd('info', 'tax_history:sale_gain')->eventDate],
+        is_string($taxEquipment->config['taxReportSnapshot'] ?? null),
+    ], 'Le rapport persistant enregistre les valeurs numériques à la fin de période et aux dates exactes des cessions');
+    expect(9, count(\history::$removed), 'Un recalcul remplace les historiques dédiés avant d’enregistrer les nouvelles valeurs');
+    $taxWalletForRead = clone $equipment;
+    $taxWalletForRead->id = 22;
+    $taxWalletForRead->enabled = true;
+    $taxWalletForRead->config = ['walletCredentials' => 'crypt:readable-wallet'];
+    \eqLogic::$equipments = [21 => $taxEquipment, 22 => $taxWalletForRead];
+    expect('01/03/2026 12:00:00', \kraken::getSavedTaxReport(21)['asOf'],
+        'Le panneau peut lire le rapport stocké sans relancer le calcul lorsque les équipements sont accessibles');
 
     $equipment->config = ['walletCredentials' => 'crypt:fake-credentials'];
     $equipment->postAjax();
@@ -1230,7 +1294,7 @@ namespace Jeedom\Kraken {
         expect($queued['jobId'], \kraken::startAnnualTaxReportJob('5', true)['jobId'], 'Les doubles demandes partagent le même identifiant');
         expect(1, count(\cron::$tasks), 'Une seule tâche Jeedom est créée pour les demandes concurrentes');
         expect([
-            'jobId' => $queued['jobId'], 'exclusive' => true, 'status' => 'pending',
+            'jobId' => $queued['jobId'], 'exclusive' => true, 'status' => 'pending', 'taxReportEquipmentId' => null,
         ], \kraken::getAnnualTaxReportJob('5', '', false), 'La consultation initiale signale le travail sans exposer de montants ni confirmer le périmètre');
         try {
             \kraken::startAnnualTaxReportJob('5', false);

@@ -95,7 +95,7 @@ test('total and balance histories remain single line charts', async () => {
   assert.equal(charts[0].series.length, 1)
 })
 
-function renderTax(storage = new Map()) {
+function renderTax(storage = new Map(), savedEquipmentFixture = null) {
   const callbacks = {}
   const requests = []
   const respond = []
@@ -110,10 +110,23 @@ function renderTax(storage = new Map()) {
     }
   })
   const button = {}
+  button.dataset = { taxRecalculateSaved: 'recalculate and save', taxCalculateTemporary: 'calculate' }
+  const savedEquipment = savedEquipmentFixture ?? {
+    value: '',
+    options: [{ value: '', dataset: {}, hidden: false }],
+    selectedIndex: 0,
+    addEventListener() {}
+  }
+  if (!Object.hasOwn(savedEquipment, 'selectedIndex')) {
+    Object.defineProperty(savedEquipment, 'selectedIndex', {
+      get() { return Math.max(0, this.options.findIndex(option => option.value === this.value)) }
+    })
+  }
   const elements = {
     '[data-tax-form]': { addEventListener: (event, callback) => { callbacks[event] = callback }, querySelector: () => button },
-    '#krakenTaxWallet': { value: '5' },
+    '#krakenTaxWallet': { value: '5', addEventListener() {} },
     '#krakenTaxExclusive': { checked: false },
+    '#krakenTaxSavedEquipment': savedEquipment,
     '[data-tax-status]': {},
     '[data-tax-progress]': { hidden: true },
     '[data-tax-results]': { hidden: true },
@@ -144,7 +157,7 @@ function renderTax(storage = new Map()) {
     '[data-tax-details]': { replaceChildren() {} }
   }
   const tax = {
-    dataset: { loading: 'loading', queued: 'queued', following: 'following', otherScope: 'other scope', error: 'failed', unavailable: 'unavailable', partialValue: 'subtotal', missingRates: 'missing rates', chartSource: 'Kraken chart (daily)', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated', beforeTaxRegime: 'before 2086' },
+    dataset: { loading: 'loading', queued: 'queued', following: 'following', otherScope: 'other scope', error: 'failed', unavailable: 'unavailable', partialValue: 'subtotal', missingRates: 'missing rates', chartSource: 'Kraken chart (daily)', unconfirmed: 'unconfirmed', provisional: 'provisional', asOf: 'calculated', saved: 'saved', savedLoading: 'loading saved', noSaved: 'no saved report', beforeTaxRegime: 'before 2086' },
     querySelector: selector => elements[selector]
   }
   const panel = {
@@ -239,6 +252,46 @@ test('fiscal polling keeps progress visible and displays the completed backgroun
   callbacks.change()
   assert.equal(elements['[data-tax-results]'].hidden, true)
   await ui.reply(null)
+})
+
+test('a selected persistent report is loaded from Jeedom without starting a Kraken calculation', async () => {
+  const savedEquipment = {
+    value: '77',
+    options: [
+      { value: '', dataset: {}, hidden: false },
+      { value: '77', dataset: { walletId: '5', exclusive: '1' }, hidden: false }
+    ],
+    addEventListener() {}
+  }
+  const ui = renderTax(new Map(), savedEquipment)
+  assert.deepEqual(ui.requests[0], { action: 'getSavedAnnualTaxReport', equipmentId: '77' })
+  assert.deepEqual(ui.requests[1], { action: 'getAnnualTaxReportStatus', walletId: '5', exclusive: '1' })
+  assert.equal(ui.elements['#krakenTaxExclusive'].checked, true)
+  assert.equal(ui.elements['#krakenTaxExclusive'].disabled, true)
+  await ui.reply(taxReport)
+  assert.equal(ui.elements['[data-tax-results]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-status]'].textContent, `saved ${taxReport.asOf} (Europe/Paris)`)
+  assert.equal(ui.requests.some(request => request.action === 'startAnnualTaxReport'), false)
+})
+
+test('recalculating a selected persistent report uses its equipment as the destination', async () => {
+  const savedEquipment = {
+    value: '77',
+    options: [
+      { value: '', dataset: {}, hidden: false },
+      { value: '77', dataset: { walletId: '5', exclusive: '0' }, hidden: false }
+    ],
+    addEventListener() {}
+  }
+  const ui = renderTax(new Map(), savedEquipment)
+  ui.submit()
+  await settled()
+  assert.deepEqual(ui.requests.at(-1), {
+    action: 'startAnnualTaxReportForEquipment',
+    walletId: '5',
+    exclusive: '0',
+    equipmentId: '77'
+  })
 })
 
 test('a failed status request can resume the same completed job instead of starting another calculation', async () => {
@@ -445,7 +498,7 @@ test('an existing calculation with another scope shows progress without confirmi
   await ui.reply({ jobId: 'job1', status: 'running', exclusive: true })
   assert.equal(ui.elements['[data-tax-progress]'].hidden, false)
   assert.equal(ui.elements['#krakenTaxExclusive'].checked, false)
-  assert.equal(ui.elements['#krakenTaxExclusive'].disabled, undefined)
+  assert.equal(ui.elements['#krakenTaxExclusive'].disabled, false)
   assert.equal(ui.elements['[data-tax-status]'].textContent, 'other scope')
   assert.equal(ui.elements['[data-tax-results]'].hidden, true)
   await ui.tick()

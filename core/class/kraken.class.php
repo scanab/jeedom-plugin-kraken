@@ -13,6 +13,7 @@ class kraken extends eqLogic
     public const VALUE_PREFIX = 'valuation:';
     public const ALLOCATION_PREFIX = 'allocation:';
     public const PRICE_PREFIX = 'price:';
+    public const TAX_HISTORY_PREFIX = 'tax_history:';
     public const VALUATION_TOTAL = 'valuation_total';
 
     private const CREDENTIALS = 'walletCredentials';
@@ -30,6 +31,9 @@ class kraken extends eqLogic
                 }
                 if ($equipment->isPriceTracker()) {
                     $equipment->refreshPrices();
+                    continue;
+                }
+                if ($equipment->isTaxReport()) {
                     continue;
                 }
                 $valuation = $equipment->isAllocation() ? $equipment->getSourceValuation() : $equipment;
@@ -81,6 +85,11 @@ class kraken extends eqLogic
     public function isPriceTracker(): bool
     {
         return $this->getConfiguration('equipmentType') === 'prices';
+    }
+
+    public function isTaxReport(): bool
+    {
+        return $this->getConfiguration('equipmentType') === 'taxReport';
     }
 
     public function isWallet(): bool
@@ -210,8 +219,16 @@ class kraken extends eqLogic
         if ($this->getConfiguration('equipmentType') === '' && $this->isWallet()) {
             $this->setConfiguration('equipmentType', 'wallet');
         }
-        if (!in_array($this->getConfiguration('equipmentType'), ['wallet', 'valuation', 'allocation', 'prices'], true)) {
+        if (!in_array($this->getConfiguration('equipmentType'), ['wallet', 'valuation', 'allocation', 'prices', 'taxReport'], true)) {
             throw new RuntimeException(__('Sélectionnez un type d’équipement Kraken.', __FILE__));
+        }
+        if ($this->isTaxReport()) {
+            if ($this->getConfiguration(self::CREDENTIALS) !== ''
+                || $this->getConfiguration('valuationId') !== '' || $this->getConfiguration('priceCurrency') !== '') {
+                throw new RuntimeException(__('Créez un équipement distinct pour le bilan fiscal.', __FILE__));
+            }
+            $this->getSourceWallet();
+            return;
         }
         if ($this->isPriceTracker()) {
             if ($this->getConfiguration(self::CREDENTIALS) !== ''
@@ -258,10 +275,19 @@ class kraken extends eqLogic
 
     public function postSave()
     {
-        $this->ensureCommand('refresh', __('Actualiser', __FILE__), 'action', 'other');
-        $this->ensureCommand('last_refresh', __('Dernière actualisation réussie', __FILE__), 'info', 'string');
+        if (!$this->isTaxReport()) {
+            $this->ensureCommand('refresh', __('Actualiser', __FILE__), 'action', 'other');
+            $this->ensureCommand('last_refresh', __('Dernière actualisation réussie', __FILE__), 'info', 'string');
+        }
         if ($this->isValuation()) {
             $this->ensureCommand('unpriced_assets', __('Actifs sans cours', __FILE__), 'info', 'string');
+        }
+        if ($this->isTaxReport()) {
+            $this->ensureCommand('recalculate_tax_report', __('Recalculer le bilan fiscal', __FILE__), 'action', 'other');
+            $this->ensureCommand('tax_report_status', __('État du dernier bilan fiscal', __FILE__), 'info', 'string');
+            foreach (self::taxReportHistoryCommands() as $logicalId => [$name]) {
+                $this->ensureCommand(self::TAX_HISTORY_PREFIX . $logicalId, $name, 'info', 'numeric', 'EUR');
+            }
         }
     }
 
@@ -346,6 +372,8 @@ class kraken extends eqLogic
             $this->refreshValuation($source->refreshWallet(true));
         } elseif ($this->isWallet()) {
             $this->refreshWallet();
+        } elseif ($this->isTaxReport()) {
+            throw new RuntimeException(__('Utilisez la commande « Recalculer le bilan fiscal » pour lancer un calcul explicite.', __FILE__));
         } else {
             throw new RuntimeException(__('Sélectionnez un type d’équipement Kraken.', __FILE__));
         }
@@ -386,7 +414,8 @@ class kraken extends eqLogic
 
     private function getSourceWallet(): self
     {
-        return self::findSourceWallet($this->getConfiguration('walletId'), $this->getId());
+        $id = $this->isTaxReport() ? $this->getConfiguration('taxWalletId') : $this->getConfiguration('walletId');
+        return self::findSourceWallet($id, $this->getId());
     }
 
     private static function findSourceWallet($id, $excludedId = null, bool $requireRead = false): self
@@ -469,10 +498,59 @@ class kraken extends eqLogic
         return self::computeAnnualTaxReport(self::findSourceWallet($walletId, null, true), $exclusive);
     }
 
-    public static function startAnnualTaxReportJob($walletId, bool $exclusive): array
+    public static function getSavedTaxReport($taxReportEquipmentId): ?array
+    {
+        $equipment = filter_var($taxReportEquipmentId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false
+            ? self::byId($taxReportEquipmentId) : null;
+        if (!$equipment instanceof self || !$equipment->isTaxReport() || !$equipment->hasRight('r')) {
+            throw new RuntimeException(__('Équipement de bilan fiscal inaccessible.', __FILE__), 401);
+        }
+        $walletId = $equipment->getConfiguration('taxWalletId');
+        $wallet = filter_var($walletId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false
+            ? self::byId($walletId) : null;
+        if (!$wallet instanceof self || !$wallet->isWallet() || !$wallet->hasRight('r')) {
+            throw new RuntimeException(__('Portefeuille source du bilan fiscal inaccessible.', __FILE__), 401);
+        }
+        $snapshot = $equipment->getConfiguration('taxReportSnapshot');
+        if ($snapshot === null || $snapshot === '') {
+            return null;
+        }
+        if (!is_string($snapshot)) {
+            throw new RuntimeException(__('Le bilan fiscal enregistré est illisible. Lancez un recalcul explicite.', __FILE__));
+        }
+        $report = json_decode($snapshot, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($report) || !is_string($report['asOf'] ?? null) || !is_array($report['years'] ?? null)) {
+            throw new RuntimeException(__('Le bilan fiscal enregistré est illisible. Lancez un recalcul explicite.', __FILE__));
+        }
+        return $report;
+    }
+
+    public static function startTaxReportEquipmentJob($taxReportEquipmentId): array
+    {
+        $equipment = filter_var($taxReportEquipmentId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false
+            ? self::byId($taxReportEquipmentId) : null;
+        if (!$equipment instanceof self || !$equipment->isTaxReport() || !$equipment->hasRight('r')
+            || !$equipment->getIsEnable()) {
+            throw new RuntimeException(__('Équipement de bilan fiscal inaccessible ou désactivé.', __FILE__), 401);
+        }
+        return self::startAnnualTaxReportJob($equipment->getConfiguration('taxWalletId'), false, $equipment->getId());
+    }
+
+    public static function startAnnualTaxReportJob($walletId, bool $exclusive, $taxReportEquipmentId = null): array
     {
         $wallet = self::findSourceWallet($walletId, null, true);
-        [$job, $task] = self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($wallet, $exclusive): array {
+        $taxReportEquipment = null;
+        if ($taxReportEquipmentId !== null) {
+            $taxReportEquipment = filter_var($taxReportEquipmentId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false
+                ? self::byId($taxReportEquipmentId) : null;
+            if (!$taxReportEquipment instanceof self || !$taxReportEquipment->isTaxReport()
+                || !$taxReportEquipment->getIsEnable()
+                || (int) $taxReportEquipment->getConfiguration('taxWalletId') !== (int) $wallet->getId()) {
+                throw new RuntimeException(__('Équipement de bilan fiscal invalide ou associé à un autre portefeuille.', __FILE__));
+            }
+            $exclusive = $taxReportEquipment->getConfiguration('taxScopeConfirmed') == 1;
+        }
+        [$job, $task] = self::withTaxReportJobLock($wallet->getId(), static function (string $key) use ($wallet, $exclusive, $taxReportEquipment): array {
             $job = cache::byKey($key)->getValue(null);
             if (is_array($job)) {
                 $job = self::expireTaxReportJob($key, $job);
@@ -480,6 +558,9 @@ class kraken extends eqLogic
             if (is_array($job) && in_array($job['status'], ['pending', 'running'], true)) {
                 if ($job['exclusive'] !== $exclusive) {
                     throw new RuntimeException(__('Un bilan est en cours avec une autre confirmation du périmètre fiscal. Attendez sa fin ou utilisez les mêmes paramètres pour le suivre.', __FILE__));
+                }
+                if (($job['taxReportEquipmentId'] ?? null) !== ($taxReportEquipment === null ? null : (int) $taxReportEquipment->getId())) {
+                    throw new RuntimeException(__('Un autre calcul est déjà en cours pour ce portefeuille. Attendez sa fin avant de lancer ou d’enregistrer un autre bilan.', __FILE__));
                 }
                 log::add('kraken', 'debug', __('Bilan fiscal : la demande rejoint le calcul en arrière-plan, sans le redémarrer.', __FILE__));
                 return [$job, null];
@@ -490,6 +571,7 @@ class kraken extends eqLogic
             $job = [
                 'jobId' => bin2hex(random_bytes(16)),
                 'exclusive' => $exclusive,
+                'taxReportEquipmentId' => $taxReportEquipment === null ? null : (int) $taxReportEquipment->getId(),
                 'status' => 'pending',
                 'startedAt' => time(),
             ];
@@ -498,7 +580,8 @@ class kraken extends eqLogic
                 self::saveTaxReportJob($key, $job);
                 $task->setClass('kraken');
                 $task->setFunction('runAnnualTaxReportJob');
-                $task->setOption(['walletId' => $wallet->getId(), 'jobId' => $job['jobId']]);
+                $task->setOption(['walletId' => $wallet->getId(), 'jobId' => $job['jobId'],
+                    'taxReportEquipmentId' => $job['taxReportEquipmentId']]);
                 $task->setEnable(1);
                 $task->setOnce(1);
                 $task->setTimeout((int) ceil(self::TAX_REPORT_TIMEOUT / 60) + 1);
@@ -552,6 +635,7 @@ class kraken extends eqLogic
                     return null;
                 }
                 $fields = ['jobId', 'exclusive', 'status'];
+                $fields[] = 'taxReportEquipmentId';
                 if ($job['exclusive'] === $exclusive) {
                     $fields[] = 'progress';
                 }
@@ -620,7 +704,16 @@ class kraken extends eqLogic
                     }
                 });
             };
-            $job['report'] = self::computeAnnualTaxReport(self::findSourceWallet($walletId), $job['exclusive'], $onProgress);
+            $report = self::computeAnnualTaxReport(self::findSourceWallet($walletId), $job['exclusive'], $onProgress);
+            if (($job['taxReportEquipmentId'] ?? null) !== null) {
+                $equipment = self::byId($job['taxReportEquipmentId']);
+                if (!$equipment instanceof self || !$equipment->isTaxReport()
+                    || (int) $equipment->getConfiguration('taxWalletId') !== (int) $walletId) {
+                    throw new RuntimeException(__('Équipement de bilan fiscal supprimé ou modifié pendant le calcul.', __FILE__));
+                }
+                $equipment->storeTaxReport($report);
+            }
+            $job['report'] = $report;
             $job['status'] = 'done';
         } catch (Throwable $e) {
             $job['status'] = 'error';
@@ -657,6 +750,72 @@ class kraken extends eqLogic
         if (cache::byKey($key)->getValue(null) !== $job) {
             throw new RuntimeException(__('Impossible de conserver le suivi du bilan fiscal dans le cache Jeedom.', __FILE__));
         }
+    }
+
+    private static function taxReportHistoryCommands(): array
+    {
+        return [
+            'year_end_value' => [__('Valeur crypto fin de période', __FILE__)],
+            'year_end_basis' => [__('Capital fiscal fin de période', __FILE__)],
+            'year_end_proceeds' => [__('Cessions EUR annuelles', __FILE__)],
+            'year_end_gain' => [__('Gain / perte annuel', __FILE__)],
+            'sale_portfolio' => [__('Valeur du portefeuille avant cession', __FILE__)],
+            'sale_proceeds' => [__('Prix net de cession', __FILE__)],
+            'sale_basis' => [__('Capital avant cession', __FILE__)],
+            'sale_recovered' => [__('Capital récupéré à la cession', __FILE__)],
+            'sale_gain' => [__('Gain / perte de cession', __FILE__)],
+        ];
+    }
+
+    private function storeTaxReport(array $report): void
+    {
+        $snapshot = json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $asOf = DateTimeImmutable::createFromFormat('!d/m/Y H:i:s', $report['asOf'], new DateTimeZone('Europe/Paris'));
+        if (!$asOf instanceof DateTimeImmutable) {
+            throw new RuntimeException(__('Date de bilan fiscal invalide : résultat non enregistré.', __FILE__));
+        }
+        foreach ($report['years'] as $year) {
+            foreach ($year['sales'] as $sale) {
+                if (!DateTimeImmutable::createFromFormat('!d/m/Y H:i:s', $sale['date'], new DateTimeZone('Europe/Paris'))) {
+                    throw new RuntimeException(__('Date de cession invalide : historique fiscal incomplet.', __FILE__));
+                }
+            }
+        }
+        $this->setConfiguration('taxReportSnapshot', $snapshot);
+        $this->save();
+        foreach (array_keys(self::taxReportHistoryCommands()) as $metric) {
+            $cmd = $this->getCmd('info', self::TAX_HISTORY_PREFIX . $metric);
+            if ($cmd instanceof krakenCmd && $cmd->getIsHistorized() == 1) {
+                history::removes($cmd->getId());
+            }
+        }
+        foreach ($report['years'] as $year) {
+            $time = $year['provisional'] ? $asOf : new DateTimeImmutable($year['year'] . '-12-31 23:59:59', new DateTimeZone('Europe/Paris'));
+            $this->recordTaxHistory('year_end_value', $year['value'], $time);
+            $this->recordTaxHistory('year_end_basis', $year['basis'], $time);
+            $this->recordTaxHistory('year_end_proceeds', $year['proceeds'], $time);
+            $this->recordTaxHistory('year_end_gain', $year['gain'], $time);
+            foreach ($year['sales'] as $sale) {
+                $saleTime = DateTimeImmutable::createFromFormat('!d/m/Y H:i:s', $sale['date'], new DateTimeZone('Europe/Paris'));
+                $this->recordTaxHistory('sale_portfolio', $sale['portfolio'], $saleTime);
+                $this->recordTaxHistory('sale_proceeds', $sale['net'], $saleTime);
+                $this->recordTaxHistory('sale_basis', $sale['basis'], $saleTime);
+                $this->recordTaxHistory('sale_recovered', $sale['recovered'], $saleTime);
+                $this->recordTaxHistory('sale_gain', $sale['gain'], $saleTime);
+            }
+        }
+        $this->checkAndUpdateCmd($this->ensureCommand('tax_report_status', __('État du dernier bilan fiscal', __FILE__), 'info', 'string'),
+            $report['asOf'] . ' — ' . implode(', ', array_unique(array_column($report['years'], 'status'))));
+    }
+
+    private function recordTaxHistory(string $metric, $value, DateTimeImmutable $time): void
+    {
+        if (!is_numeric($value) || !is_finite((float) $value)) {
+            return;
+        }
+        $cmd = $this->ensureCommand(self::TAX_HISTORY_PREFIX . $metric, self::taxReportHistoryCommands()[$metric][0],
+            'info', 'numeric', 'EUR');
+        $cmd->event((float) $value, $time->format('Y-m-d H:i:s'));
     }
 
     private static function expireTaxReportJob(string $key, array $job): array
@@ -1109,6 +1268,12 @@ class krakenCmd extends cmd
     {
         if ($this->getLogicalId() === 'refresh') {
             $this->getEqLogic()->refresh();
+        } elseif ($this->getLogicalId() === 'recalculate_tax_report') {
+            $equipment = $this->getEqLogic();
+            if (!$equipment instanceof kraken || !$equipment->isTaxReport() || !$equipment->getIsEnable()) {
+                throw new RuntimeException(__('Activez un équipement de bilan fiscal valide avant le calcul.', __FILE__));
+            }
+            kraken::startAnnualTaxReportJob($equipment->getConfiguration('taxWalletId'), false, $equipment->getId());
         }
     }
 }

@@ -11,6 +11,7 @@
       const progress = tax.querySelector('[data-tax-progress]')
       const wallet = tax.querySelector('#krakenTaxWallet')
       const exclusive = tax.querySelector('#krakenTaxExclusive')
+      const savedEquipment = tax.querySelector('#krakenTaxSavedEquipment')
       const button = form.querySelector('button')
       const results = tax.querySelector('[data-tax-results]')
       const years = tax.querySelector('[data-tax-years]')
@@ -44,6 +45,9 @@
       const quantity = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 20 })
       const yearLabel = row => row.year + (row.provisional ? ` (${tax.dataset.provisional})` : '')
       let request = 0
+      let savedLoadRequest = 0
+      let savedReport = null
+      let savedLoadFailed = false
       let calculating = false
 
       function appendRow(table, values) {
@@ -62,13 +66,20 @@
         button.disabled = active
         progress.hidden = !active
         wallet.disabled = active
-        exclusive.disabled = active
+        exclusive.disabled = active || Boolean(savedEquipment?.value)
+        if (savedEquipment) savedEquipment.disabled = active
       }
+
+      const storageKey = () => `kraken.taxReport:${wallet.value}:${exclusive.checked ? '1' : '0'}`
+        + (savedEquipment?.value ? `:${savedEquipment.value}` : '')
 
       async function queryJob(action, jobId) {
         const body = new URLSearchParams({
           action, walletId: wallet.value, exclusive: exclusive.checked ? '1' : '0'
         })
+        if (action === 'startAnnualTaxReportForEquipment' && savedEquipment?.value) {
+          body.set('equipmentId', savedEquipment.value)
+        }
         if (jobId) body.set('jobId', jobId)
         const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', { method: 'POST', body })
         if (!response.ok) throw new Error(tax.dataset.error)
@@ -88,13 +99,182 @@
         return data.result
       }
 
+      function renderReport(report, saved = false) {
+        years.replaceChildren()
+        openingBasis.hidden = !report.openingBasisReason
+        openingBasis.textContent = openingBasis.hidden ? '' : `${tax.dataset.openingBasis} — ${report.openingBasisReason}`
+        marginNote.hidden = report.marginReconciled !== true
+        rewardRows.replaceChildren()
+        stakingRewards.hidden = !Array.isArray(report.stakingRewards)
+        if (!stakingRewards.hidden) {
+          const rewards = report.stakingRewards
+          noRewards.hidden = rewards.length !== 0
+          rewardTable.hidden = rewards.length === 0
+          for (const reward of rewards) {
+            appendRow(rewardRows, [yearLabel(reward), reward.asset, reward.count, quantity.format(reward.amount)])
+          }
+        }
+        stakingTransferRows.replaceChildren()
+        stakingTransfers.hidden = !Array.isArray(report.stakingTransfers)
+        if (!stakingTransfers.hidden) {
+          const transfers = report.stakingTransfers
+          noStakingTransfers.hidden = transfers.length !== 0
+          stakingTransferTable.hidden = transfers.length === 0
+          for (const transfer of transfers) {
+            appendRow(stakingTransferRows, [transfer.date, transfer.asset, quantity.format(transfer.amount),
+              transfer.debitAsset ?? transfer.spotAsset, transfer.creditAsset ?? transfer.stakedAsset])
+          }
+        }
+        delistingRows.replaceChildren()
+        delisting.hidden = !Array.isArray(report.delistingConversions)
+        if (!delisting.hidden) {
+          noDelisting.hidden = report.delistingConversions.length !== 0
+          delistingTable.hidden = report.delistingConversions.length === 0
+          for (const conversion of report.delistingConversions) {
+            appendRow(delistingRows, [conversion.date, conversion.debitAsset, quantity.format(conversion.debitAmount),
+              conversion.creditAsset, quantity.format(conversion.creditAmount)])
+          }
+        }
+        problemRows.replaceChildren()
+        problems.hidden = !Array.isArray(report.problemTransactions)
+        if (!problems.hidden) {
+          noProblems.hidden = report.problemTransactions.length !== 0
+          problemTable.hidden = report.problemTransactions.length === 0
+          for (const problem of report.problemTransactions) {
+            appendRow(problemRows, [problem.date, problem.source, problem.type, problem.asset,
+              problemAmounts(problem, 'amount'), problemAmounts(problem, 'fee'), problem.reason, problem.details || '—'])
+          }
+        }
+        portfolio.replaceChildren()
+        details.replaceChildren()
+        transferRows.replaceChildren()
+        cryptoTransfers.hidden = !Array.isArray(report.cryptoTransfers)
+        if (!cryptoTransfers.hidden) {
+          noTransfers.hidden = report.cryptoTransfers.length !== 0
+          transferTable.hidden = report.cryptoTransfers.length === 0
+          for (const transfer of report.cryptoTransfers) {
+            appendRow(transferRows, [transfer.date, cryptoTransfers.dataset[transfer.type], transfer.asset,
+              quantity.format(transfer.amount), quantity.format(transfer.fee)])
+          }
+        }
+        for (const year of report.years) {
+          const label = yearLabel(year)
+          const historical = year.status === 'historical'
+          const reason = year.reason === report.openingBasisReason ? null : year.reason
+          const portfolioLabel = historical && reason ? `${label} — ${reason}` : label
+          let value = year.value === null && year.valueReason ? `${tax.dataset.unavailable} — ${year.valueReason}` : money(year.value)
+          if (year.missingRates?.length) {
+            const estimate = year.partialValue === null ? tax.dataset.unavailable : `${tax.dataset.partialValue} : ${money(year.partialValue)}`
+            value = `${estimate} — ${tax.dataset.missingRates} : ${year.missingRates.join(', ')}`
+          }
+          if (year.valueSource === 'chart' && (year.value !== null || year.partialValue !== null)) {
+            value += ` (${tax.dataset.chartSource})`
+          }
+          appendRow(portfolio, [portfolioLabel, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
+            money(year.purchases), money(year.proceeds), historical ? tax.dataset.beforeTaxRegime : money(year.basis), value])
+          if (historical) continue
+          const outcome = !year.sales.length && (year.status === 'noSales' || year.status === 'incomplete')
+            ? tax.dataset.noSales
+            : tax.dataset[year.status] || tax.dataset.error
+          appendRow(years, [label, money(year.proceeds), money(year.fees), money(year.recovered), money(year.gain),
+            reason ? `${outcome} — ${reason}` : outcome])
+          if (year.sales.length === 0) continue
+          const detail = document.createElement('details')
+          const summary = document.createElement('summary')
+          summary.textContent = label
+          const scroll = document.createElement('div')
+          scroll.className = 'table-responsive'
+          const table = template.cloneNode(true)
+          table.removeAttribute('data-tax-detail-template')
+          table.hidden = false
+          for (const sale of year.sales) {
+            appendRow(table.tBodies[0], [sale.date, sale.asset, ...['gross', 'fee', 'net', 'portfolio', 'basis', 'recovered', 'gain']
+              .map(key => money(sale[key]))])
+          }
+          scroll.append(table)
+          detail.append(summary, scroll)
+          details.append(detail)
+        }
+        status.textContent = `${saved ? tax.dataset.saved : tax.dataset.asOf} ${report.asOf} (Europe/Paris)`
+        results.hidden = false
+      }
+
+      async function loadSavedReport() {
+        if (!savedEquipment || !savedEquipment.value) return
+        const current = ++savedLoadRequest
+        const selectedEquipment = savedEquipment.value
+        savedReport = null
+        savedLoadFailed = false
+        status.textContent = tax.dataset.savedLoading
+        try {
+          const response = await fetch('plugins/kraken/core/ajax/kraken.ajax.php', {
+            method: 'POST',
+            body: new URLSearchParams({ action: 'getSavedAnnualTaxReport', equipmentId: selectedEquipment })
+          })
+          if (!response.ok) throw new Error(tax.dataset.error)
+          const data = await response.json()
+          if (current !== savedLoadRequest || savedEquipment.value !== selectedEquipment || !panel.isConnected) return
+          if (data?.state !== 'ok') throw new Error(tax.dataset.error)
+          if (data.result === null) {
+            results.hidden = true
+            status.textContent = tax.dataset.noSaved
+            return
+          }
+          if (typeof data.result?.asOf !== 'string' || !Array.isArray(data.result.years)) {
+            throw new Error(tax.dataset.error)
+          }
+          savedReport = data.result
+          renderReport(savedReport, true)
+        } catch (error) {
+          if (current === savedLoadRequest && savedEquipment.value === selectedEquipment && panel.isConnected) {
+            savedLoadFailed = true
+            results.hidden = true
+            status.textContent = error.message || tax.dataset.error
+          }
+        }
+      }
+
       form.addEventListener('change', () => {
         if (calculating) return
         request++
         setCalculating(false)
         results.hidden = true
         status.textContent = ''
+        if (savedEquipment?.value) {
+          savedReport = null
+          loadSavedReport()
+        }
         resume()
+      })
+
+      function syncSavedEquipment() {
+        if (!savedEquipment) return
+        const selected = savedEquipment.options[savedEquipment.selectedIndex]
+        const hasSavedEquipment = Boolean(savedEquipment.value)
+        exclusive.checked = hasSavedEquipment && selected.dataset.exclusive === '1'
+        exclusive.disabled = hasSavedEquipment
+        button.textContent = hasSavedEquipment ? button.dataset.taxRecalculateSaved : button.dataset.taxCalculateTemporary
+      }
+
+      function filterSavedEquipments() {
+        if (!savedEquipment) return
+        const options = Array.from(savedEquipment.options)
+        for (const option of options) {
+          option.hidden = Boolean(option.value && option.dataset.walletId !== wallet.value)
+        }
+        const current = options.find(option => option.value === savedEquipment.value)
+        if (current?.hidden) {
+          const replacement = options.find(option => option.value && !option.hidden)
+          savedEquipment.value = replacement?.value || ''
+        }
+        syncSavedEquipment()
+      }
+
+      wallet.addEventListener('change', () => {
+        filterSavedEquipments()
+      })
+      savedEquipment?.addEventListener('change', () => {
+        syncSavedEquipment()
       })
 
       form.addEventListener('submit', async event => {
@@ -104,29 +284,33 @@
 
       async function followReport(initialJob) {
         if (calculating) return
+        savedLoadRequest++
         calculating = true
         const current = ++request
         setCalculating(true)
         results.hidden = true
         status.textContent = tax.dataset.loading
         try {
-          const storageKey = `kraken.taxReport:${wallet.value}:${exclusive.checked ? '1' : '0'}`
-          const savedJobId = sessionStorage.getItem(storageKey)
+          const key = storageKey()
+          const isSavedReport = initialJob?.saved === true
+          const savedJobId = isSavedReport ? null : sessionStorage.getItem(key)
           let job = initialJob
-          if (job) {
-            sessionStorage.setItem(storageKey, job.jobId)
+          if (isSavedReport) {
+            job = initialJob
+          } else if (job) {
+            sessionStorage.setItem(key, job.jobId)
           } else if (savedJobId) {
             try {
               job = await queryJob('getAnnualTaxReportStatus', savedJobId)
             } catch (error) {
               if (error.code !== 410) throw error
-              sessionStorage.removeItem(storageKey)
-              job = await queryJob('startAnnualTaxReport')
+              sessionStorage.removeItem(key)
+              job = await queryJob(savedEquipment?.value ? 'startAnnualTaxReportForEquipment' : 'startAnnualTaxReport')
             }
           } else {
-            job = await queryJob('startAnnualTaxReport')
+            job = await queryJob(savedEquipment?.value ? 'startAnnualTaxReportForEquipment' : 'startAnnualTaxReport')
           }
-          sessionStorage.setItem(storageKey, job.jobId)
+          if (!isSavedReport) sessionStorage.setItem(key, job.jobId)
           while (job.status === 'pending' || job.status === 'running') {
             if (current !== request || !panel.isConnected) return
             const message = job.status === 'pending' ? tax.dataset.queued
@@ -138,111 +322,16 @@
           }
           if (current !== request || !panel.isConnected) return
           if (job.status === 'error') {
-            sessionStorage.removeItem(storageKey)
+            sessionStorage.removeItem(key)
             throw new Error(job.error || tax.dataset.error)
           }
           const report = job.report
           if (typeof report?.asOf !== 'string' || !Array.isArray(report.years)) {
             throw new Error(tax.dataset.error)
           }
-          years.replaceChildren()
-          openingBasis.hidden = !report.openingBasisReason
-          openingBasis.textContent = openingBasis.hidden ? '' : `${tax.dataset.openingBasis} — ${report.openingBasisReason}`
-          marginNote.hidden = report.marginReconciled !== true
-          rewardRows.replaceChildren()
-          stakingRewards.hidden = !Array.isArray(report.stakingRewards)
-          if (!stakingRewards.hidden) {
-            const rewards = report.stakingRewards
-            noRewards.hidden = rewards.length !== 0
-            rewardTable.hidden = rewards.length === 0
-            for (const reward of rewards) {
-              appendRow(rewardRows, [yearLabel(reward), reward.asset, reward.count, quantity.format(reward.amount)])
-            }
-          }
-          stakingTransferRows.replaceChildren()
-          stakingTransfers.hidden = !Array.isArray(report.stakingTransfers)
-          if (!stakingTransfers.hidden) {
-            const transfers = report.stakingTransfers
-            noStakingTransfers.hidden = transfers.length !== 0
-            stakingTransferTable.hidden = transfers.length === 0
-            for (const transfer of transfers) {
-              appendRow(stakingTransferRows, [transfer.date, transfer.asset, quantity.format(transfer.amount),
-                transfer.debitAsset ?? transfer.spotAsset, transfer.creditAsset ?? transfer.stakedAsset])
-            }
-          }
-          delistingRows.replaceChildren()
-          delisting.hidden = !Array.isArray(report.delistingConversions)
-          if (!delisting.hidden) {
-            noDelisting.hidden = report.delistingConversions.length !== 0
-            delistingTable.hidden = report.delistingConversions.length === 0
-            for (const conversion of report.delistingConversions) {
-              appendRow(delistingRows, [conversion.date, conversion.debitAsset, quantity.format(conversion.debitAmount),
-                conversion.creditAsset, quantity.format(conversion.creditAmount)])
-            }
-          }
-          problemRows.replaceChildren()
-          problems.hidden = !Array.isArray(report.problemTransactions)
-          if (!problems.hidden) {
-            noProblems.hidden = report.problemTransactions.length !== 0
-            problemTable.hidden = report.problemTransactions.length === 0
-            for (const problem of report.problemTransactions) {
-              appendRow(problemRows, [problem.date, problem.source, problem.type, problem.asset,
-                problemAmounts(problem, 'amount'), problemAmounts(problem, 'fee'), problem.reason, problem.details || '—'])
-            }
-          }
-          portfolio.replaceChildren()
-          details.replaceChildren()
-          transferRows.replaceChildren()
-          cryptoTransfers.hidden = !Array.isArray(report.cryptoTransfers)
-          if (!cryptoTransfers.hidden) {
-            noTransfers.hidden = report.cryptoTransfers.length !== 0
-            transferTable.hidden = report.cryptoTransfers.length === 0
-            for (const transfer of report.cryptoTransfers) {
-              appendRow(transferRows, [transfer.date, cryptoTransfers.dataset[transfer.type], transfer.asset,
-                quantity.format(transfer.amount), quantity.format(transfer.fee)])
-            }
-          }
-          for (const year of report.years) {
-            const label = yearLabel(year)
-            const historical = year.status === 'historical'
-            const reason = year.reason === report.openingBasisReason ? null : year.reason
-            const portfolioLabel = historical && reason ? `${label} — ${reason}` : label
-            let value = year.value === null && year.valueReason ? `${tax.dataset.unavailable} — ${year.valueReason}` : money(year.value)
-            if (year.missingRates?.length) {
-              const estimate = year.partialValue === null ? tax.dataset.unavailable : `${tax.dataset.partialValue} : ${money(year.partialValue)}`
-              value = `${estimate} — ${tax.dataset.missingRates} : ${year.missingRates.join(', ')}`
-            }
-            if (year.valueSource === 'chart' && (year.value !== null || year.partialValue !== null)) {
-              value += ` (${tax.dataset.chartSource})`
-            }
-            appendRow(portfolio, [portfolioLabel, money(year.deposits), money(year.withdrawals), money(year.deposits - year.withdrawals),
-              money(year.purchases), money(year.proceeds), historical ? tax.dataset.beforeTaxRegime : money(year.basis), value])
-            if (historical) continue
-            const outcome = !year.sales.length && (year.status === 'noSales' || year.status === 'incomplete')
-              ? tax.dataset.noSales
-              : tax.dataset[year.status] || tax.dataset.error
-            appendRow(years, [label, money(year.proceeds), money(year.fees), money(year.recovered), money(year.gain),
-              reason ? `${outcome} — ${reason}` : outcome])
-            if (year.sales.length === 0) continue
-            const detail = document.createElement('details')
-            const summary = document.createElement('summary')
-            summary.textContent = label
-            const scroll = document.createElement('div')
-            scroll.className = 'table-responsive'
-            const table = template.cloneNode(true)
-            table.removeAttribute('data-tax-detail-template')
-            table.hidden = false
-            for (const sale of year.sales) {
-              appendRow(table.tBodies[0], [sale.date, sale.asset, ...['gross', 'fee', 'net', 'portfolio', 'basis', 'recovered', 'gain']
-                .map(key => money(sale[key]))])
-            }
-            scroll.append(table)
-            detail.append(summary, scroll)
-            details.append(detail)
-          }
-          status.textContent = `${tax.dataset.asOf} ${report.asOf} (Europe/Paris)`
-          results.hidden = false
-          sessionStorage.removeItem(storageKey)
+          renderReport(report, Boolean(savedEquipment?.value))
+          savedReport = savedEquipment?.value ? report : null
+          if (!isSavedReport) sessionStorage.removeItem(key)
         } catch (error) {
           if (current === request && panel.isConnected) status.textContent = error.message || tax.dataset.error
         } finally {
@@ -255,12 +344,14 @@
 
       async function resume() {
         const current = request
-        const storageKey = `kraken.taxReport:${wallet.value}:${exclusive.checked ? '1' : '0'}`
+        const key = storageKey()
         try {
-          const savedJobId = sessionStorage.getItem(storageKey)
+          const savedJobId = sessionStorage.getItem(key)
           let job = await queryJob('getAnnualTaxReportStatus', savedJobId)
           while (current === request && panel.isConnected && !calculating && job) {
-            if (savedJobId || job.exclusive === exclusive.checked) {
+            const expectedEquipment = savedEquipment?.value || null
+            if (savedJobId || (job.exclusive === exclusive.checked
+              && (job.taxReportEquipmentId ?? null) === (expectedEquipment === null ? null : Number(expectedEquipment)))) {
               await followReport(job)
               return
             }
@@ -272,17 +363,28 @@
           }
           if (current === request && panel.isConnected && !calculating) {
             progress.hidden = true
-            status.textContent = ''
+            if (savedEquipment?.value) {
+              if (savedReport) {
+                renderReport(savedReport, true)
+              } else if (!savedLoadFailed) {
+                results.hidden = true
+                status.textContent = tax.dataset.noSaved
+              }
+            } else {
+              status.textContent = ''
+            }
           }
         } catch (error) {
           if (current === request && panel.isConnected && !calculating) {
-            if (error.code === 410) sessionStorage.removeItem(storageKey)
+            if (error.code === 410) sessionStorage.removeItem(key)
             progress.hidden = true
             status.textContent = error.message || tax.dataset.error
           }
         }
       }
 
+      filterSavedEquipments()
+      loadSavedReport()
       resume()
     }
   }

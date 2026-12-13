@@ -33,6 +33,17 @@ if ($valuation === null && $valuations !== []) {
     throw new RuntimeException(__('Cette valorisation Kraken est indisponible.', __FILE__));
 }
 $wallet = $wallets[filter_var($valuation === null ? null : $valuation->getConfiguration('walletId'), FILTER_VALIDATE_INT)] ?? null;
+$taxWallet = $wallet ?? ($wallets[array_key_first($wallets)] ?? null);
+$taxWalletId = $taxWallet === null ? null : (int) $taxWallet->getId();
+$taxReportEquipments = [];
+foreach ($equipments as $equipment) {
+    $sourceWalletId = filter_var($equipment->getConfiguration('taxWalletId'), FILTER_VALIDATE_INT);
+    if ($equipment->isTaxReport() && $sourceWalletId !== false && isset($wallets[$sourceWalletId])) {
+        $taxReportEquipments[$sourceWalletId][$equipment->getId()] = $equipment;
+    }
+}
+$taxReportOptions = $taxWalletId === null ? [] : ($taxReportEquipments[$taxWalletId] ?? []);
+$selectedTaxReportId = $taxReportOptions === [] ? null : (int) array_key_first($taxReportOptions);
 $allocations = $valuation === null ? [] : array_filter($equipments, static function (kraken $equipment) use ($valuationId): bool {
     return $equipment->isAllocation()
         && filter_var($equipment->getConfiguration('valuationId'), FILTER_VALIDATE_INT) === $valuationId;
@@ -173,6 +184,9 @@ $escape = static function (string $text): string {
 
     <section id="krakenPanelTax" class="tab-pane" role="tabpanel"
              data-loading="{{Préparation du suivi du bilan fiscal…}}"
+             data-saved-loading="{{Chargement du bilan enregistré…}}"
+             data-saved="{{Bilan enregistré au}}"
+             data-no-saved="{{Aucun bilan enregistré pour cet équipement. Lancez un recalcul explicite pour le créer.}}"
              data-queued="{{En attente du démarrage de la tâche Jeedom…}}"
              data-following="{{Calcul fiscal en arrière-plan : attente du résultat. Le suivi ne relance pas le calcul.}}"
              data-other-scope="{{Un calcul est en cours avec une autre confirmation du périmètre fiscal. Sélectionnez les mêmes paramètres pour le suivre.}}"
@@ -209,7 +223,7 @@ $escape = static function (string $text): string {
             <a href="https://www.impots.gouv.fr/formulaire/2086/declaration-des-plus-ou-moins-values-de-cessions-dactifs-numeriques">{{Formulaire 2086 et notice}}</a>.
             {{Un compte détenu auprès d’une entité étrangère se déclare séparément, même sans vente.}}
             <a href="https://www.impots.gouv.fr/formulaire/3916/declaration-par-un-resident-dun-compte-letranger-ou-dun-contrat-de-capitalisation-o">{{Formulaire 3916-bis}}</a>.</p>
-        <p>{{Le calcul s’exécute en arrière-plan. Au chargement, le panneau reprend automatiquement un suivi compatible avec les paramètres sélectionnés, sans lancer de calcul. En cas de perte de connexion, recliquez avec les mêmes paramètres pour reprendre le suivi. Le résultat est conservé temporairement dans le cache Jeedom pendant une heure. L’activation, la mise à jour et la désactivation du plugin arrêtent ses calculs fiscaux en cours.}}</p>
+        <p>{{Le calcul s’exécute en arrière-plan. Si un équipement de bilan persistant est associé au portefeuille sélectionné, le panneau charge son dernier rapport sans appeler Kraken. Le bouton le recalcule explicitement et met à jour cet équipement. Sans équipement sélectionné, le résultat reste temporaire dans le cache Jeedom pendant une heure. Au chargement, le panneau reprend aussi automatiquement un suivi compatible déjà en cours, sans lancer de calcul. En cas de perte de connexion, recliquez avec les mêmes paramètres pour reprendre le suivi. L’activation, la mise à jour et la désactivation du plugin arrêtent ses calculs fiscaux en cours.}}</p>
         <h4>{{Limites du calcul}}</h4>
         <ul>
             <li>{{Sont couverts les achats Spot payés en euros (frais d’achat compris), les ventes Spot contre euros, y compris les opérations instantanées à deux écritures appariées, et les échanges crypto-crypto sans soulte ni frais. Les opérations sur marge ne sont traitées que si leurs exécutions Spot sous-jacentes sont rapprochées sans ambiguïté ; les positions short, les paires non EUR et les historiques incomplets bloquent le calcul. Les dérivés, Earn et récompenses ne sont pas traités.}}</li>
@@ -226,16 +240,32 @@ $escape = static function (string $text): string {
                     <label for="krakenTaxWallet">{{Portefeuille Kraken}}</label>
                     <select id="krakenTaxWallet" class="form-control">
                         <?php foreach ($wallets as $id => $equipment) { ?>
-                            <option value="<?= (int) $id ?>" <?= $wallet !== null && $id === $wallet->getId() ? 'selected' : '' ?>><?= $escape($equipment->getHumanName()) ?></option>
+                            <option value="<?= (int) $id ?>" <?= $taxWalletId !== null && $id === $taxWalletId ? 'selected' : '' ?>><?= $escape($equipment->getHumanName()) ?></option>
                         <?php } ?>
                     </select>
-                    <button class="btn btn-primary" type="submit">{{Calculer le bilan annuel}}</button>
+                    <label for="krakenTaxSavedEquipment">{{Équipement de bilan}}</label>
+                    <select id="krakenTaxSavedEquipment" class="form-control">
+                        <option value="" data-wallet-id="">{{Aucun — bilan temporaire}}</option>
+                        <?php foreach ($taxReportEquipments as $sourceWalletId => $reports) { ?>
+                            <?php foreach ($reports as $id => $equipment) { ?>
+                                <option value="<?= (int) $id ?>" data-wallet-id="<?= (int) $sourceWalletId ?>"
+                                    data-exclusive="<?= $equipment->getConfiguration('taxScopeConfirmed') == 1 ? '1' : '0' ?>"
+                                    <?= (int) $id === $selectedTaxReportId ? 'selected' : '' ?>>
+                                    <?= $escape($equipment->getHumanName()) ?>
+                                </option>
+                            <?php } ?>
+                        <?php } ?>
+                    </select>
+                    <button class="btn btn-primary" type="submit" data-tax-calculate-temporary="{{Calculer le bilan annuel}}"
+                        data-tax-recalculate-saved="{{Recalculer et enregistrer}}">{{Calculer le bilan annuel}}</button>
                 </div>
                 <div class="checkbox"><label>
-                    <input type="checkbox" id="krakenTaxExclusive">
+                    <input type="checkbox" id="krakenTaxExclusive" <?= $selectedTaxReportId !== null
+                        && $taxReportOptions[$selectedTaxReportId]->getConfiguration('taxScopeConfirmed') == 1 ? 'checked' : '' ?>
+                        <?= $selectedTaxReportId !== null ? 'disabled' : '' ?>>
                     {{Pour les années calculées, ce compte couvre tous les avoirs et toutes les opérations crypto du foyer fiscal, y compris les acquisitions antérieures.}}
                 </label></div>
-                <p class="help-block">{{La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Si le registre contient des opérations sur marge, elle doit aussi autoriser « Interroger les ordres et transactions clôturés » (Query closed orders & trades). Les appels à Kraken sont déclenchés uniquement par le bouton. Pour respecter les limites de l’API, la lecture complète peut prendre plusieurs minutes selon la taille de l’historique ; lancez un seul calcul à la fois.}}</p>
+                <p class="help-block">{{Si un équipement de bilan est sélectionné, le dernier rapport enregistré s’affiche sans appel à Kraken et le bouton lance un recalcul explicite qui remplace son rapport et ses historiques dédiés. Sans équipement, le bilan reste temporaire dans le cache. La clé du portefeuille doit autoriser « Interroger les écritures du registre » (Query ledger entries). Si le registre contient des opérations sur marge, elle doit aussi autoriser « Interroger les ordres et transactions clôturés » (Query closed orders & trades). Les appels à Kraken sont déclenchés uniquement par le bouton. Pour respecter les limites de l’API, la lecture complète peut prendre plusieurs minutes selon la taille de l’historique ; lancez un seul calcul à la fois.}}</p>
             </form>
             <div class="progress" data-tax-progress hidden>
                 <div class="progress-bar progress-bar-striped active" role="progressbar"
