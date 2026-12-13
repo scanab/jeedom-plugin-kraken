@@ -118,12 +118,43 @@ $stakingReward->subtype = 'reward';
 $stakingReport = TaxReport::summarize(array_merge([$stakingReward, $stakedCredit, $toStaking], $ledger), $date, true, $price);
 expect('incomplete', $stakingReport['years'][0]['status'], 'Le diagnostic de staking ne modifie pas le traitement fiscal');
 expect([
-    ['Sous-type Kraken : reward', ['asset' => 'ETH2.S', 'amount' => '0.000000000000000001', 'fee' => '0']],
     ['Sous-type Kraken : stakingfromspot', ['asset' => 'ETH2.S', 'amount' => '0.5', 'fee' => '0']],
     ['Sous-type Kraken : spottostaking', ['asset' => 'XETH', 'amount' => '-0.5', 'fee' => '0']],
 ], array_map(static function (array $problem): array {
     return [$problem['details'], $problem['movements'][0]];
-}, $stakingReport['problemTransactions']), 'Les deux côtés du transfert de staking et la récompense restent distincts et les décimales du registre sont conservées');
+}, $stakingReport['problemTransactions']), 'Les transferts non pris en charge restent à vérifier, pas le crédit de récompense reconnu');
+expect([
+    ['year' => 2026, 'provisional' => true, 'asset' => 'ETH', 'count' => 1, 'amount' => '0.000000000000000001'],
+], $stakingReport['stakingRewards'], 'La récompense Earn est comptée sous la crypto sous-jacente, sans les transferts');
+
+$earnAtom = movement('2022-01-02T10:00:00Z', 'EARN', 'earn', 'ATOM', '0.000000000000000001', '0.000000000000000001');
+$earnAtom->subtype = 'reward';
+$earnAllocation = movement('2022-01-02T09:00:00Z', 'ALLOC', 'earn', 'ATOM.B', '1', '1');
+$earnAllocation->subtype = 'allocation';
+$usdReward = movement('2022-01-02T11:00:00Z', 'USD', 'earn', 'USD.F', '0.1', '0.1');
+$usdReward->subtype = 'reward';
+$stakingReport = TaxReport::summarize(array_reverse([
+    movement('2021-12-31T22:59:59Z', 'OLD', 'staking', 'ATOM.S', '0.005', '0.005'),
+    movement('2021-12-31T23:00:00Z', 'NEW', 'staking', 'ATOM.S', '0.99', '0.994', '0.001'),
+    movement('2022-01-01T10:00:00Z', 'CARRY', 'staking', 'ATOM.S', '0.01', '1.004'),
+    $earnAllocation,
+    $earnAtom,
+    $usdReward,
+    movement('2022-01-03T10:00:00Z', 'BALANCE', 'staking', 'DOT28.S', '0.1', '0.2'),
+    movement('2026-03-03T10:00:00Z', 'FUTURE', 'staking', 'ATOM.S', '1', '2.004'),
+]), $date, true, $price);
+expect([
+    ['year' => 2022, 'provisional' => false, 'asset' => 'ATOM', 'count' => 3, 'amount' => '1.000000000000000001'],
+    ['year' => 2022, 'provisional' => false, 'asset' => 'DOT', 'count' => 1, 'amount' => '0.1'],
+    ['year' => 2021, 'provisional' => false, 'asset' => 'ATOM', 'count' => 1, 'amount' => '0.005'],
+], $stakingReport['stakingRewards'], 'Le total hors frais agrège les crédits anciens et Earn par année de Paris et par crypto, sans fiat ni opération après la date du bilan');
+expect(['incomplete', 'Récompense de staking ou Earn : traitement fiscal non pris en charge (31/12/2021)'],
+    [$stakingReport['years'][0]['status'], $stakingReport['years'][0]['reason']],
+    'Le premier crédit de récompense bloque toujours le calcul fiscal avec un motif explicite');
+expect(['DOT28.S' => 'Solde du registre non réconcilié (DOT28.S)', 'USD.F' => 'type d’opération hors périmètre',
+    'ATOM.B' => 'type d’opération hors périmètre'],
+    array_column($stakingReport['problemTransactions'], 'reason', 'asset'),
+    'Le relevé ne masque ni une incohérence de solde, ni une récompense fiat, ni une allocation Earn');
 
 $oldMovements = [
     movement('2016-04-25T10:00:00Z', 'D', 'deposit', 'ZEUR', '400', '400'),

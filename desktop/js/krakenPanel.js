@@ -20,6 +20,10 @@
       const problemRows = tax.querySelector('[data-tax-problems-rows]')
       const problemTable = tax.querySelector('[data-tax-problems-table]')
       const noProblems = tax.querySelector('[data-tax-problems-empty]')
+      const stakingRewards = tax.querySelector('[data-tax-staking-rewards]')
+      const rewardRows = tax.querySelector('[data-tax-staking-rewards-rows]')
+      const rewardTable = tax.querySelector('[data-tax-staking-rewards-table]')
+      const noRewards = tax.querySelector('[data-tax-staking-rewards-empty]')
       const portfolio = tax.querySelector('[data-tax-portfolio]')
       const cryptoTransfers = tax.querySelector('[data-tax-crypto-transfers]')
       const transferRows = tax.querySelector('[data-tax-crypto-transfers-rows]')
@@ -30,6 +34,7 @@
       const format = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
       const money = value => Number.isFinite(value) ? format.format(value) : tax.dataset.unavailable
       const quantity = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 20 })
+      const yearLabel = row => row.year + (row.provisional ? ` (${tax.dataset.provisional})` : '')
       let request = 0
       let calculating = false
 
@@ -136,6 +141,16 @@
           openingBasis.hidden = !report.openingBasisReason
           openingBasis.textContent = openingBasis.hidden ? '' : `${tax.dataset.openingBasis} — ${report.openingBasisReason}`
           marginNote.hidden = report.marginReconciled !== true
+          rewardRows.replaceChildren()
+          stakingRewards.hidden = !Array.isArray(report.stakingRewards)
+          if (!stakingRewards.hidden) {
+            const rewards = report.stakingRewards
+            noRewards.hidden = rewards.length !== 0
+            rewardTable.hidden = rewards.length === 0
+            for (const reward of rewards) {
+              appendRow(rewardRows, [yearLabel(reward), reward.asset, reward.count, quantity.format(reward.amount)])
+            }
+          }
           problemRows.replaceChildren()
           problems.hidden = !Array.isArray(report.problemTransactions)
           if (!problems.hidden) {
@@ -159,7 +174,7 @@
             }
           }
           for (const year of report.years) {
-            const label = year.year + (year.provisional ? ` (${tax.dataset.provisional})` : '')
+            const label = yearLabel(year)
             const historical = year.status === 'historical'
             const reason = year.reason === report.openingBasisReason ? null : year.reason
             const portfolioLabel = historical && reason ? `${label} — ${reason}` : label

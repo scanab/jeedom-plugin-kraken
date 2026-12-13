@@ -124,6 +124,10 @@ function renderTax(storage = new Map()) {
     '[data-tax-problems-rows]': rows(),
     '[data-tax-problems-empty]': { hidden: true },
     '[data-tax-problems-table]': { hidden: true },
+    '[data-tax-staking-rewards]': { hidden: true },
+    '[data-tax-staking-rewards-rows]': rows(),
+    '[data-tax-staking-rewards-empty]': { hidden: true },
+    '[data-tax-staking-rewards-table]': { hidden: true },
     '[data-tax-portfolio]': rows(),
     '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
     '[data-tax-crypto-transfers-rows]': rows(),
@@ -311,6 +315,30 @@ test('an empty problem list shows the cautious empty state rather than an empty 
   assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
 })
 
+test('staking rewards display annual quantities and counts separately from the fiscal issues', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, stakingRewards: [
+    { year: 2026, provisional: true, asset: 'ATOM', count: 25, amount: '1.000000000000000001' },
+    { year: 2022, provisional: false, asset: 'DOT', count: 1, amount: '0.1' }
+  ], problemTransactions: [] } })
+  assert.equal(ui.elements['[data-tax-staking-rewards]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-staking-rewards-table]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-staking-rewards-empty]'].hidden, true)
+  assert.deepEqual(ui.elements['[data-tax-staking-rewards-rows]'].values.map(row => row.map(cell => cell.textContent)), [
+    ['2026 (provisional)', 'ATOM', 25, '1,000000000000000001'],
+    ['2022', 'DOT', 1, '0,1']
+  ])
+  assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
+})
+
+test('a report without staking rewards shows an explicit empty state', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, stakingRewards: [] } })
+  assert.equal(ui.elements['[data-tax-staking-rewards]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-staking-rewards-table]'].hidden, true)
+  assert.equal(ui.elements['[data-tax-staking-rewards-empty]'].hidden, false)
+})
+
 test('crypto transfers appear separately with quantities and fees in the asset unit', async () => {
   const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
   await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, cryptoTransfers: [
@@ -335,6 +363,7 @@ test('reloading the panel preserves the background job identifier and recovers i
   assert.equal(reloaded.requests[0].jobId, 'job1')
   await reloaded.reply({ jobId: 'job1', status: 'done', report: taxReport })
   assert.equal(reloaded.elements['[data-tax-results]'].hidden, false)
+  assert.equal(reloaded.elements['[data-tax-staking-rewards]'].hidden, true)
   assert.equal(reloaded.requests.length, 1)
 })
 

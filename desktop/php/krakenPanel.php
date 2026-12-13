@@ -250,6 +250,15 @@ $escape = static function (string $text): string {
                     <thead><tr><th>{{Année}}</th><th>{{Cessions nettes repérées}}</th><th>{{Frais de cession}}</th><th>{{Capital récupéré}}</th><th>{{Gain / perte net}}</th><th>{{Indication déclarative à vérifier}}</th></tr></thead>
                     <tbody data-tax-years></tbody>
                 </table></div>
+                <section data-tax-staking-rewards hidden>
+                    <h4>{{Récompenses de staking et Earn par année}}</h4>
+                    <p class="help-block">{{Quantités hors frais, cumulées par crypto et par année civile (heure de Paris). Kraken ne distingue pas toujours le staking des autres récompenses Earn dans son registre. Les transferts ne sont pas inclus. Ce relevé n’est pas une valorisation en euros et ne lève aucun blocage fiscal.}}</p>
+                    <p data-tax-staking-rewards-empty hidden>{{Aucune récompense crypto de staking ou Earn repérée dans le registre lu.}}</p>
+                    <div class="table-responsive" data-tax-staking-rewards-table hidden><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Année}}</th><th>{{Crypto}}</th><th>{{Nombre de crédits}}</th><th>{{Quantité totale hors frais}}</th></tr></thead>
+                        <tbody data-tax-staking-rewards-rows></tbody>
+                    </table></div>
+                </section>
                 <section data-tax-problems hidden>
                     <h4>{{Transactions à vérifier}}</h4>
                     <p class="help-block">{{Cette liste regroupe les opérations non prises en charge, les incohérences de soldes et les cessions dont la valorisation est indisponible. Les montants sont hors frais et affichés dans leur actif d’origine. Pour la marge, la liste distingue l’exécution à l’origine du rejet et les écritures dont le rapprochement global n’a pas pu être validé. Une opération signalée n’est pas nécessairement erronée dans Kraken ni imposable. La liste ne lève aucun blocage fiscal.}}</p>

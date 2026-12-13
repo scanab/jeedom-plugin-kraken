@@ -7,6 +7,8 @@ use DateTimeZone;
 use RuntimeException;
 use stdClass;
 
+require_once __DIR__ . '/krakenMarket.class.php';
+
 final class TaxReport
 {
     private const FIRST_TAX_YEAR = 2019;
@@ -78,6 +80,7 @@ final class TaxReport
         $snapshots = [];
         $rows = [];
         $cryptoTransfers = [];
+        $stakingRewards = [];
         foreach (range($firstYear, $currentYear) as $year) {
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             if ($year === self::FIRST_TAX_YEAR) {
@@ -100,6 +103,7 @@ final class TaxReport
                 'purchases' => 0.0, 'proceeds' => 0.0, 'fees' => 0.0, 'sales' => [], 'gain' => null, 'recovered' => null,
                 'basis' => null, 'value' => null, 'valueReason' => null, 'partialValue' => null, 'missingRates' => [],
                 'status' => 'noSales', 'reason' => null];
+            $rewardsByAsset = [];
             $recovered = $gain = 0.0;
             foreach ($byYear[$year] ?? [] as [$date, $group]) {
                 $time = (float) $group[0]->time;
@@ -116,6 +120,14 @@ final class TaxReport
                         }
                         $after[$entry->asset] = $entry->balance;
                     }
+                }
+                $rewardAsset = self::stakingRewardAsset($group[0]);
+                if ($rewardAsset !== null) {
+                    $reward = $rewardsByAsset[$rewardAsset] ?? ['year' => $year, 'provisional' => $row['provisional'],
+                        'asset' => $rewardAsset, 'count' => 0, 'amount' => '0'];
+                    $reward['count']++;
+                    $reward['amount'] = self::addRewardAmounts($reward['amount'], $group[0]->_reportedAmounts['amount']);
+                    $rewardsByAsset[$rewardAsset] = $reward;
                 }
 
                 $taxGroup = array_values(array_filter($group, static function (stdClass $entry) use ($coveredLedgerIds): bool {
@@ -144,6 +156,14 @@ final class TaxReport
                     } else {
                         $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                         $groupProblems[] = __('Mouvement EUR non reconnu', __FILE__);
+                    }
+                } elseif ($rewardAsset !== null) {
+                    if ($historyProblem === null) {
+                        $reason = __('Récompense de staking ou Earn : traitement fiscal non pris en charge', __FILE__);
+                        $historyProblem = $reason . ' (' . $date->format('d/m/Y') . ')';
+                        if ($onDiagnostic !== null) {
+                            $onDiagnostic(self::describeUnsupportedOperation($date, $reason, $group));
+                        }
                     }
                 } elseif (($exchange = self::exchange($taxGroup, $rejection)) !== null) {
                     [$out, $in] = $exchange;
@@ -271,6 +291,10 @@ final class TaxReport
                 $row['valueReason'] = $balanceProblem;
             }
             $rows[$year] = $row;
+            if ($rewardsByAsset !== []) {
+                ksort($rewardsByAsset, SORT_STRING);
+                $stakingRewards[] = array_values($rewardsByAsset);
+            }
         }
 
         // Priorité aux cours nécessaires aux cessions ; la valeur au 31/12 est indicative.
@@ -302,7 +326,42 @@ final class TaxReport
             'openingBasisReason' => $openingBasisReason,
             'marginReconciled' => $marginGroups !== [],
             'problemTransactions' => $problemTransactions,
-            'cryptoTransfers' => array_reverse($cryptoTransfers)];
+            'cryptoTransfers' => array_reverse($cryptoTransfers),
+            'stakingRewards' => array_merge(...array_reverse($stakingRewards))];
+    }
+
+    private static function stakingRewardAsset(stdClass $entry): ?string
+    {
+        if ($entry->aclass !== 'currency' || $entry->amount <= 0
+            || !(($entry->type === 'staking' && $entry->subtype === '')
+                || (in_array($entry->type, ['staking', 'earn'], true) && $entry->subtype === 'reward'))) {
+            return null;
+        }
+
+        $asset = strtoupper(Market::underlyingAsset($entry->asset));
+        $fiat = array_merge(['EUR'], self::OTHER_FIAT);
+        return in_array($asset, $fiat, true) || ($asset[0] === 'Z' && in_array(substr($asset, 1), $fiat, true))
+            ? null : $asset;
+    }
+
+    private static function addRewardAmounts(string $total, string $amount): string
+    {
+        // Add the Kraken decimals as integers at a common scale, without rounding small rewards.
+        [$whole, $fraction] = array_pad(explode('.', $total, 2), 2, '');
+        [$amountWhole, $amountFraction] = array_pad(explode('.', $amount, 2), 2, '');
+        $scale = max(strlen($fraction), strlen($amountFraction));
+        $left = $whole . str_pad($fraction, $scale, '0');
+        $right = $amountWhole . str_pad($amountFraction, $scale, '0');
+        $sum = '';
+        $carry = 0;
+        for ($i = strlen($left) - 1, $j = strlen($right) - 1; $i >= 0 || $j >= 0 || $carry > 0; $i--, $j--) {
+            $digit = $carry + ($i >= 0 ? (int) $left[$i] : 0) + ($j >= 0 ? (int) $right[$j] : 0);
+            $sum .= (string) ($digit % 10);
+            $carry = intdiv($digit, 10);
+        }
+        $sum = strrev($sum);
+        return $scale === 0 ? (ltrim($sum, '0') ?: '0')
+            : (ltrim(substr($sum, 0, -$scale), '0') ?: '0') . '.' . substr($sum, -$scale);
     }
 
     private static function ledgerProblem(array $group, string $reason): array
