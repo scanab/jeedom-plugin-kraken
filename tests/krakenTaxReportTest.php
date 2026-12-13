@@ -345,6 +345,32 @@ expect(true, strpos($transferLogs[0], '10/01/2026 10:00:00.5 UTC') !== false
     && !preg_match('/PRIVATE-|0\\.125|0\\.001/', implode("\n", $transferLogs)),
     'Les diagnostics indiquent l’instant et le motif sans publier les références ni les montants');
 
+foreach ([
+    ['ATOM.S', 'ATOM', '4.774047', '0.225953', '2024-02-22T14:18:44Z'],
+    ['DOT28.S', 'DOT', '1.43279095', '3.56720905', '2024-03-05T14:19:14Z'],
+] as [$code, $asset, $amount, $intermediate, $instant]) {
+    $opening = [
+        movement('2024-01-01T11:00:00Z', 'DEPOSIT', 'deposit', 'ZEUR', '100', '100'),
+        movement('2024-01-01T12:00:00Z', 'BUY', 'trade', 'ZEUR', '-100', '0'),
+        movement('2024-01-01T12:00:00Z', 'BUY', 'trade', $code, '5', '5'),
+    ];
+    $debit = movement($instant, 'MIGRATION-OUT', 'transfer', $code, '-' . $amount, $intermediate);
+    $credit = movement($instant, 'MIGRATION-IN', 'transfer', $code, $amount, '5');
+    $debit->subtype = $credit->subtype = 'migration';
+    $priceMigration = static function (): float { return 20.0; };
+    $migrated = TaxReport::summarize(array_reverse(array_merge($opening, [$credit, $debit])), $date, true, $priceMigration);
+    $transfer = $migrated['stakingTransfers'][0] ?? [];
+    expect([1, $code, $code, $amount, [], 'noSales', [$asset => 5.0], 100.0], [
+        count($migrated['stakingTransfers']), $transfer['debitAsset'] ?? null, $transfer['creditAsset'] ?? null, $transfer['amount'] ?? null,
+        $migrated['problemTransactions'], $migrated['years'][0]['status'], $migrated['years'][0]['composition'], $migrated['years'][0]['basis'],
+    ], 'Une migration du même actif est neutre même avec les jambes livrées dans l’ordre inverse');
+
+    $credit->time += 0.125;
+    $notMatched = TaxReport::summarize(array_reverse(array_merge($opening, [$debit, $credit])), $date, true, $priceMigration);
+    expect([[], 2], [$notMatched['stakingTransfers'], count($notMatched['problemTransactions'])],
+        'Les fractions de seconde doivent aussi correspondre pour une migration du même actif');
+}
+
 $airdropOne = movement('2024-04-08T13:25:00Z', 'FLR-A', 'staking', 'FLR.S', '1.0997', '1.0997');
 $airdropOne->subtype = 'airdrop';
 $airdropTwo = movement('2024-04-22T13:25:00Z', 'FLR-B', 'staking', 'FLR.S', '1.0505', '2.1502');

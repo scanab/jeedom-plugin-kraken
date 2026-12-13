@@ -60,7 +60,9 @@ final class TaxReport
             if (!$sameTime) {
                 $delayedStakingIds[$credit->_ledgerId] = $delayedStakingIds[$debit->_ledgerId] = $debit->_ledgerId;
             }
-            $stakingAliases[$debit->asset] = $stakingAliases[$credit->asset] = $asset;
+            if ($debit->asset !== $credit->asset) {
+                $stakingAliases[$debit->asset] = $stakingAliases[$credit->asset] = $asset;
+            }
             $time = max((float) $debit->time, (float) $credit->time);
             $date = (new DateTimeImmutable('@' . (int) $time))->setTimezone($paris);
             $stakingTransfers[] = [
@@ -147,9 +149,16 @@ final class TaxReport
                 $groupProblems = [];
                 $marginSynthetic = (bool) ($group[0]->_marginSynthetic ?? false);
                 if (!$marginSynthetic) {
+                    if (count($group) === 2 && $group[0]->asset === $group[1]->asset && $group[0]->subtype === 'migration'
+                        && isset($stakingTransferIds[$group[0]->_ledgerId])) {
+                        // Same-asset legs can arrive in either order at the same timestamp.
+                        $opening = $after[$group[0]->asset] ?? 0.0;
+                        if (!self::ledgerBalanceMatches($group[0], $opening) && self::ledgerBalanceMatches($group[1], $opening)) {
+                            $group = array_reverse($group);
+                        }
+                    }
                     foreach ($group as $entry) {
-                        $before = ($after[$entry->asset] ?? 0.0) + $entry->amount - $entry->fee;
-                        if ($entry->balance < 0 || abs($before - $entry->balance) > max(1e-10, abs($entry->balance) * 1e-14)) {
+                        if (!self::ledgerBalanceMatches($entry, $after[$entry->asset] ?? 0.0)) {
                             $balanceProblem = $balanceProblem ?? __('Soldes du registre non réconciliés', __FILE__) . ' (' . $entry->asset . ', ' . $date->format('d/m/Y') . ')';
                             $historyProblem = $historyProblem ?? $balanceProblem;
                             $groupProblems[] = __('Solde du registre non réconcilié', __FILE__) . ' (' . $entry->asset . ')';
@@ -588,10 +597,12 @@ final class TaxReport
 
     private static function stakingTransferPair(stdClass $first, stdClass $second, array $eligible): ?array
     {
+        $sameAssetMigration = $first->subtype === 'migration' && $second->subtype === 'migration'
+            && $first->asset === $second->asset && (float) $first->time === (float) $second->time;
         if (!isset($eligible[$first->_ledgerId], $eligible[$second->_ledgerId])
             || $eligible[$first->_ledgerId] !== $eligible[$second->_ledgerId]
             || $first->subtype === 'delistingconversion' || $second->subtype === 'delistingconversion'
-            || strcasecmp($first->asset, $second->asset) === 0) {
+            || (strcasecmp($first->asset, $second->asset) === 0 && !$sameAssetMigration)) {
             return null;
         }
         $firstDebit = $first->_reportedAmounts['amount'][0] === '-';
@@ -601,6 +612,12 @@ final class TaxReport
         }
         $asset = $eligible[$first->_ledgerId][0];
         return $firstDebit ? [$first, $second, $asset] : [$second, $first, $asset];
+    }
+
+    private static function ledgerBalanceMatches(stdClass $entry, float $opening): bool
+    {
+        $expected = $opening + $entry->amount - $entry->fee;
+        return $entry->balance >= 0 && abs($expected - $entry->balance) <= max(1e-10, abs($entry->balance) * 1e-14);
     }
 
     private static function delistingConversionGroups(array $ledger, array $coveredLedgerIds): array
