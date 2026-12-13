@@ -24,6 +24,10 @@
       const rewardRows = tax.querySelector('[data-tax-staking-rewards-rows]')
       const rewardTable = tax.querySelector('[data-tax-staking-rewards-table]')
       const noRewards = tax.querySelector('[data-tax-staking-rewards-empty]')
+      const stakingTransfers = tax.querySelector('[data-tax-staking-transfers]')
+      const stakingTransferRows = tax.querySelector('[data-tax-staking-transfers-rows]')
+      const stakingTransferTable = tax.querySelector('[data-tax-staking-transfers-table]')
+      const noStakingTransfers = tax.querySelector('[data-tax-staking-transfers-empty]')
       const portfolio = tax.querySelector('[data-tax-portfolio]')
       const cryptoTransfers = tax.querySelector('[data-tax-crypto-transfers]')
       const transferRows = tax.querySelector('[data-tax-crypto-transfers-rows]')
@@ -149,6 +153,17 @@
             rewardTable.hidden = rewards.length === 0
             for (const reward of rewards) {
               appendRow(rewardRows, [yearLabel(reward), reward.asset, reward.count, quantity.format(reward.amount)])
+            }
+          }
+          stakingTransferRows.replaceChildren()
+          stakingTransfers.hidden = !Array.isArray(report.stakingTransfers)
+          if (!stakingTransfers.hidden) {
+            const transfers = report.stakingTransfers
+            noStakingTransfers.hidden = transfers.length !== 0
+            stakingTransferTable.hidden = transfers.length === 0
+            for (const transfer of transfers) {
+              appendRow(stakingTransferRows, [transfer.date, transfer.asset, quantity.format(transfer.amount),
+                transfer.spotAsset, transfer.stakedAsset])
             }
           }
           problemRows.replaceChildren()

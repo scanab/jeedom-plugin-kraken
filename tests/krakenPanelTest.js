@@ -128,6 +128,10 @@ function renderTax(storage = new Map()) {
     '[data-tax-staking-rewards-rows]': rows(),
     '[data-tax-staking-rewards-empty]': { hidden: true },
     '[data-tax-staking-rewards-table]': { hidden: true },
+    '[data-tax-staking-transfers]': { hidden: true },
+    '[data-tax-staking-transfers-rows]': rows(),
+    '[data-tax-staking-transfers-empty]': { hidden: true },
+    '[data-tax-staking-transfers-table]': { hidden: true },
     '[data-tax-portfolio]': rows(),
     '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
     '[data-tax-crypto-transfers-rows]': rows(),
@@ -337,6 +341,21 @@ test('a report without staking rewards shows an explicit empty state', async () 
   assert.equal(ui.elements['[data-tax-staking-rewards]'].hidden, false)
   assert.equal(ui.elements['[data-tax-staking-rewards-table]'].hidden, true)
   assert.equal(ui.elements['[data-tax-staking-rewards-empty]'].hidden, false)
+})
+
+test('matched staking transfers have a separate audit table and do not appear as problems', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, stakingRewards: [], stakingTransfers: [
+    { date: '17/04/2026 04:39:58', year: 2026, asset: 'NEAR', amount: '1.50005181',
+      spotAsset: 'NEAR', stakedAsset: 'NEAR.B' }
+  ], problemTransactions: [] } })
+  assert.equal(ui.elements['[data-tax-staking-transfers]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-staking-transfers-table]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-staking-transfers-empty]'].hidden, true)
+  assert.deepEqual(ui.elements['[data-tax-staking-transfers-rows]'].values.map(row => row.map(cell => cell.textContent)), [
+    ['17/04/2026 04:39:58', 'NEAR', '1,50005181', 'NEAR', 'NEAR.B']
+  ])
+  assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
 })
 
 test('crypto transfers appear separately with quantities and fees in the asset unit', async () => {

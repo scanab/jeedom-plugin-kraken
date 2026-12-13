@@ -51,6 +51,7 @@ final class TaxReport
                 $groups['ledger:' . $ledgerId] = [$entry];
             }
         }
+        [$stakingTransferIds, $stakingTransfers] = self::stakingTransferGroups($normalizedLedger);
         [$marginGroups, $coveredLedgerIds, $marginReason, $problemTransactions] = self::marginTradeGroups(
             $normalizedLedger, $marginTrades, $tradePairAssets, $cutoff, $onDiagnostic
         );
@@ -141,6 +142,13 @@ final class TaxReport
                     continue;
                 }
                 $first = $taxGroup[0];
+                if (isset($stakingTransferIds[$first->_ledgerId ?? ''])) {
+                    if ($groupProblems !== []) {
+                        $problemTransactions[] = self::ledgerProblem($taxGroup, implode(' ; ', array_unique($groupProblems)));
+                    }
+                    $balances = $after;
+                    continue;
+                }
                 if ($first->aclass === 'currency' && !self::isEuro($first)
                     && !in_array(ltrim($first->asset, 'Z'), self::OTHER_FIAT, true)
                     && (($first->type === 'deposit' && $first->amount > 0) || ($first->type === 'withdrawal' && $first->amount < 0))) {
@@ -327,7 +335,8 @@ final class TaxReport
             'marginReconciled' => $marginGroups !== [],
             'problemTransactions' => $problemTransactions,
             'cryptoTransfers' => array_reverse($cryptoTransfers),
-            'stakingRewards' => array_merge(...array_reverse($stakingRewards))];
+            'stakingRewards' => array_merge([], ...array_reverse($stakingRewards)),
+            'stakingTransfers' => $stakingTransfers];
     }
 
     private static function stakingRewardAsset(stdClass $entry): ?string
@@ -362,6 +371,82 @@ final class TaxReport
         $sum = strrev($sum);
         return $scale === 0 ? (ltrim($sum, '0') ?: '0')
             : (ltrim(substr($sum, 0, -$scale), '0') ?: '0') . '.' . substr($sum, -$scale);
+    }
+
+    private static function stakingTransferGroups(array $ledger): array
+    {
+        $byReference = [];
+        foreach ($ledger as $entry) {
+            $byReference[$entry->refid][] = $entry;
+        }
+
+        $covered = [];
+        $transfers = [];
+        foreach ($byReference as $entries) {
+            if (count($entries) !== 2) {
+                continue;
+            }
+            [$first, $second] = $entries;
+            if ($first->type !== 'transfer' || $second->type !== 'transfer'
+                || !in_array($first->subtype, ['spottostaking', 'stakingfromspot'], true)
+                || !in_array($second->subtype, ['spottostaking', 'stakingfromspot'], true)
+                || $first->aclass !== 'currency' || $second->aclass !== 'currency'
+                || self::decimalMagnitude($first->_reportedAmounts['fee']) !== '0'
+                || self::decimalMagnitude($second->_reportedAmounts['fee']) !== '0') {
+                continue;
+            }
+
+            $firstAmount = $first->_reportedAmounts['amount'];
+            $secondAmount = $second->_reportedAmounts['amount'];
+            $firstNegative = isset($firstAmount[0]) && $firstAmount[0] === '-';
+            $secondNegative = isset($secondAmount[0]) && $secondAmount[0] === '-';
+            $firstMagnitude = self::decimalMagnitude($firstAmount);
+            $secondMagnitude = self::decimalMagnitude($secondAmount);
+            if ($firstNegative === $secondNegative || $firstMagnitude === '0' || $firstMagnitude !== $secondMagnitude) {
+                continue;
+            }
+
+            $debit = $firstNegative ? $first : $second;
+            $credit = $firstNegative ? $second : $first;
+            $debitAsset = strtoupper($debit->asset);
+            $creditAsset = strtoupper($credit->asset);
+            $underlying = strtoupper(Market::underlyingAsset($debitAsset));
+            if ($debitAsset === $creditAsset || $underlying !== strtoupper(Market::underlyingAsset($creditAsset))) {
+                continue;
+            }
+
+            $covered[$first->_ledgerId] = true;
+            $covered[$second->_ledgerId] = true;
+            $time = max((float) $first->time, (float) $second->time);
+            $date = (new DateTimeImmutable('@' . (int) $time))->setTimezone(new DateTimeZone('Europe/Paris'));
+            $transfers[] = [
+                '_time' => $time,
+                'date' => $date->format('d/m/Y H:i:s'),
+                'year' => (int) $date->format('Y'),
+                'asset' => $underlying,
+                'amount' => self::decimalMagnitude($credit->_reportedAmounts['amount']),
+                'spotAsset' => $debit->asset,
+                'stakedAsset' => $credit->asset,
+            ];
+        }
+
+        usort($transfers, static function (array $a, array $b): int {
+            return $a['_time'] <=> $b['_time'];
+        });
+        foreach ($transfers as &$transfer) {
+            unset($transfer['_time']);
+        }
+        unset($transfer);
+        return [$covered, $transfers];
+    }
+
+    private static function decimalMagnitude(string $amount): string
+    {
+        $magnitude = isset($amount[0]) && $amount[0] === '-' ? substr($amount, 1) : $amount;
+        [$whole, $fraction] = array_pad(explode('.', $magnitude, 2), 2, '');
+        $whole = ltrim($whole, '0') ?: '0';
+        $fraction = rtrim($fraction, '0');
+        return $fraction === '' ? $whole : $whole . '.' . $fraction;
     }
 
     private static function ledgerProblem(array $group, string $reason): array

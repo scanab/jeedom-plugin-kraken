@@ -259,6 +259,15 @@ $escape = static function (string $text): string {
                         <tbody data-tax-staking-rewards-rows></tbody>
                     </table></div>
                 </section>
+                <section data-tax-staking-transfers hidden>
+                    <h4>{{Transferts Spot ↔ staking rapprochés}}</h4>
+                    <p class="help-block">{{Ces transferts internes ont été rapprochés par référence Kraken, actif sous-jacent, quantité identique et frais nuls. Ils sont conservés dans les soldes du portefeuille, sans être traités comme des achats, cessions ou récompenses.}}</p>
+                    <p data-tax-staking-transfers-empty hidden>{{Aucun transfert Spot ↔ staking rapproché automatiquement.}}</p>
+                    <div class="table-responsive" data-tax-staking-transfers-table hidden><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Date (Paris)}}</th><th>{{Crypto}}</th><th>{{Quantité}}</th><th>{{Débit Spot}}</th><th>{{Crédit staking}}</th></tr></thead>
+                        <tbody data-tax-staking-transfers-rows></tbody>
+                    </table></div>
+                </section>
                 <section data-tax-problems hidden>
                     <h4>{{Transactions à vérifier}}</h4>
                     <p class="help-block">{{Cette liste regroupe les opérations non prises en charge, les incohérences de soldes et les cessions dont la valorisation est indisponible. Les montants sont hors frais et affichés dans leur actif d’origine. Pour la marge, la liste distingue l’exécution à l’origine du rejet et les écritures dont le rapprochement global n’a pas pu être validé. Une opération signalée n’est pas nécessairement erronée dans Kraken ni imposable. La liste ne lève aucun blocage fiscal.}}</p>

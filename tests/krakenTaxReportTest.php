@@ -111,21 +111,37 @@ expect([
 
 $toStaking = movement('2026-03-01T11:00:00Z', 'STAKE', 'transfer', 'XETH', '-0.5', '0.5');
 $toStaking->subtype = 'spottostaking';
-$stakedCredit = movement('2026-03-01T11:00:01Z', 'STAKE', 'transfer', 'ETH2.S', '0.5', '0.5');
+$stakedCredit = movement('2026-03-01T11:00:01Z', 'STAKE', 'transfer', 'XETH.B', '0.5', '0.5');
 $stakedCredit->subtype = 'stakingfromspot';
-$stakingReward = movement('2026-03-01T11:01:00Z', 'REWARD', 'earn', 'ETH2.S', '0.000000000000000001', '0.500000000000000001');
+$stakingReward = movement('2026-03-01T11:01:00Z', 'REWARD', 'earn', 'ETH2.S', '0.000000000000000001', '0.000000000000000001');
 $stakingReward->subtype = 'reward';
 $stakingReport = TaxReport::summarize(array_merge([$stakingReward, $stakedCredit, $toStaking], $ledger), $date, true, $price);
-expect('incomplete', $stakingReport['years'][0]['status'], 'Le diagnostic de staking ne modifie pas le traitement fiscal');
-expect([
-    ['Sous-type Kraken : stakingfromspot', ['asset' => 'ETH2.S', 'amount' => '0.5', 'fee' => '0']],
-    ['Sous-type Kraken : spottostaking', ['asset' => 'XETH', 'amount' => '-0.5', 'fee' => '0']],
-], array_map(static function (array $problem): array {
-    return [$problem['details'], $problem['movements'][0]];
-}, $stakingReport['problemTransactions']), 'Les transferts non pris en charge restent à vérifier, pas le crédit de récompense reconnu');
+expect([], $stakingReport['problemTransactions'], 'Un transfert apparié et une récompense reconnue ne bloquent pas le bilan');
 expect([
     ['year' => 2026, 'provisional' => true, 'asset' => 'ETH', 'count' => 1, 'amount' => '0.000000000000000001'],
 ], $stakingReport['stakingRewards'], 'La récompense Earn est comptée sous la crypto sous-jacente, sans les transferts');
+expect([
+    ['date' => '01/03/2026 12:00:01', 'year' => 2026, 'asset' => 'XETH', 'amount' => '0.5',
+        'spotAsset' => 'XETH', 'stakedAsset' => 'XETH.B'],
+], $stakingReport['stakingTransfers'], 'Le transfert apparié est visible sans être assimilé à une cession');
+
+$unmatchedStakeDebit = clone $toStaking;
+$unmatchedStakeCredit = clone $stakedCredit;
+$unmatchedStakeCredit->refid = 'OTHER-STAKE-REF';
+$unmatchedStakeReport = TaxReport::summarize(
+    array_merge([$stakingReward, $unmatchedStakeCredit, $unmatchedStakeDebit], $ledger), $date, true, $price
+);
+expect([[], 2], [$unmatchedStakeReport['stakingTransfers'], count($unmatchedStakeReport['problemTransactions'])],
+    'Deux écritures sans référence identique restent à vérifier au lieu d’être appariées par date ou quantité seule');
+
+$mismatchedStakeCredit = clone $stakedCredit;
+$mismatchedStakeCredit->amount = '0.50000001';
+$mismatchedStakeCredit->balance = '0.50000001';
+$mismatchedStakeReport = TaxReport::summarize(
+    array_merge([$stakingReward, $mismatchedStakeCredit, $toStaking], $ledger), $date, true, $price
+);
+expect([[], 2], [$mismatchedStakeReport['stakingTransfers'], count($mismatchedStakeReport['problemTransactions'])],
+    'Des quantités différentes ne sont pas traitées comme un transfert équilibré');
 
 $earnAtom = movement('2022-01-02T10:00:00Z', 'EARN', 'earn', 'ATOM', '0.000000000000000001', '0.000000000000000001');
 $earnAtom->subtype = 'reward';
