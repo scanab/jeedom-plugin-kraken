@@ -48,6 +48,7 @@ final class TaxReport
         [$marginGroups, $coveredLedgerIds, $marginReason, $problemTransactions] = self::marginTradeGroups(
             $normalizedLedger, $marginTrades, $tradePairAssets, $cutoff, $onDiagnostic
         );
+        [$delistingIds, $delistingConversions] = self::delistingConversionGroups($normalizedLedger, $coveredLedgerIds);
         [$stakingPairs, $unmatchedTransfers] = self::stakingTransferGroups($normalizedLedger, $coveredLedgerIds);
         $stakingTransferIds = $delayedStakingIds = $stakingAliases = $stakingTransfers = [];
         foreach ($stakingPairs as [$debit, $credit, $asset]) {
@@ -77,6 +78,9 @@ final class TaxReport
             $exchange = in_array($entry->type, self::EXCHANGE_TYPES, true);
             if ($exchange) {
                 $groups['trade:' . $entry->refid][] = $entry;
+            } elseif (isset($delistingIds[$ledgerId])) {
+                $key = 'delisting:' . $delistingIds[$ledgerId] . ':' . sprintf('%.17g', (float) $entry->time);
+                $groups[$key][] = $entry;
             } elseif (isset($stakingTransferIds[$ledgerId])) {
                 $groups['staking:' . $stakingTransferIds[$ledgerId]][] = $entry;
             } else {
@@ -99,6 +103,7 @@ final class TaxReport
 
         $balances = [];
         $stakingInFlight = [];
+        $delistingInFlight = [];
         $basis = 0.0;
         $openingCosts = [];
         $openingCostProblems = [];
@@ -171,6 +176,21 @@ final class TaxReport
                     continue;
                 }
                 $first = $taxGroup[0];
+                if (isset($delistingIds[$first->_ledgerId ?? ''])) {
+                    foreach ($taxGroup as $entry) {
+                        $pairId = $delistingIds[$entry->_ledgerId];
+                        if (isset($delistingInFlight[$pairId])) {
+                            unset($delistingInFlight[$pairId]);
+                        } else {
+                            $delistingInFlight[$pairId] = true;
+                        }
+                    }
+                    if ($groupProblems !== []) {
+                        $problemTransactions[] = self::ledgerProblem($taxGroup, implode(' ; ', array_unique($groupProblems)));
+                    }
+                    $balances = $after;
+                    continue;
+                }
                 if (isset($stakingTransferIds[$first->_ledgerId ?? ''])) {
                     $pairId = $delayedStakingIds[$first->_ledgerId] ?? null;
                     if ($pairId !== null) {
@@ -255,6 +275,11 @@ final class TaxReport
                             $sale = ['date' => $date->format('d/m/Y H:i:s'), 'asset' => $out->asset, 'gross' => $in->amount,
                                 'fee' => $fee, 'net' => $in->amount - $fee, 'portfolio' => null, 'basis' => null,
                                 'recovered' => null, 'gain' => null];
+                            if ($delistingInFlight !== []) {
+                                $reason = __('Cession pendant une conversion de delisting : valorisation du portefeuille à vérifier', __FILE__);
+                                $basisProblem = $basisProblem ?? $reason . ' (' . $sale['date'] . ')';
+                                $groupProblems[] = $reason;
+                            }
                             if ($exclusive && $historyProblem === null && $basisProblem === null) {
                                 $valuationBalances = $balances;
                                 foreach ($marginHoldings as $marginAsset => $amount) {
@@ -332,7 +357,7 @@ final class TaxReport
                         : (round($gain, 2) > 0 ? 'profit' : (round($gain, 2) < 0 ? 'loss' : 'zero'));
                 }
             }
-            if ($balanceProblem === null) {
+            if ($balanceProblem === null && $delistingInFlight === []) {
                 $snapshots[$year] = $balances;
                 foreach ($marginHoldings as $asset => $amount) {
                     $snapshots[$year][$asset] = ($snapshots[$year][$asset] ?? 0.0) + $amount;
@@ -341,7 +366,8 @@ final class TaxReport
                     $snapshots[$year] = self::mergeStakedBalances($snapshots[$year], $stakingAliases, $stakingInFlight);
                 }
             } else {
-                $row['valueReason'] = $balanceProblem;
+                $row['valueReason'] = $balanceProblem
+                    ?? __('Conversion de delisting en cours à la date de valorisation', __FILE__);
             }
             $rows[$year] = $row;
             if ($rewardsByAsset !== []) {
@@ -381,7 +407,8 @@ final class TaxReport
             'problemTransactions' => $problemTransactions,
             'cryptoTransfers' => array_reverse($cryptoTransfers),
             'stakingRewards' => array_merge([], ...array_reverse($stakingRewards)),
-            'stakingTransfers' => $stakingTransfers];
+            'stakingTransfers' => $stakingTransfers,
+            'delistingConversions' => $delistingConversions];
     }
 
     private static function stakingRewardAsset(stdClass $entry): ?string
@@ -544,6 +571,7 @@ final class TaxReport
     {
         if (!isset($eligible[$first->_ledgerId], $eligible[$second->_ledgerId])
             || $eligible[$first->_ledgerId] !== $eligible[$second->_ledgerId]
+            || $first->subtype === 'delistingconversion' || $second->subtype === 'delistingconversion'
             || strcasecmp($first->asset, $second->asset) === 0) {
             return null;
         }
@@ -554,6 +582,81 @@ final class TaxReport
         }
         $asset = $eligible[$first->_ledgerId][0];
         return $firstDebit ? [$first, $second, $asset] : [$second, $first, $asset];
+    }
+
+    private static function delistingConversionGroups(array $ledger, array $coveredLedgerIds): array
+    {
+        $debits = $credits = [];
+        foreach ($ledger as $entry) {
+            if ($entry->type !== 'transfer' || $entry->subtype !== 'delistingconversion'
+                || $entry->aclass !== 'currency' || isset($coveredLedgerIds[$entry->_ledgerId])
+                || self::decimalMagnitude($entry->_reportedAmounts['fee']) !== '0') {
+                continue;
+            }
+            $asset = strtoupper($entry->asset);
+            if (in_array($asset, ['USDT', 'USDT.F'], true) && $entry->amount < 0) {
+                $debits[] = $entry;
+            } elseif ($asset === 'USDC' && $entry->amount > 0) {
+                $credits[] = $entry;
+            }
+        }
+        $candidates = [];
+        foreach ($debits as $debit) {
+            $debitAmount = self::decimalMagnitude($debit->_reportedAmounts['amount']);
+            [$whole, $fraction] = array_pad(explode('.', $debitAmount, 2), 2, '');
+            $whole = str_pad($whole, 3, '0', STR_PAD_LEFT);
+            $onePercent = substr($whole, 0, -2) . '.' . substr($whole, -2) . $fraction;
+            foreach ($credits as $credit) {
+                $creditAmount = self::decimalMagnitude($credit->_reportedAmounts['amount']);
+                if (abs((float) $credit->time - (float) $debit->time) <= 86400
+                    && self::compareDecimalAmounts(self::addRewardAmounts($creditAmount, $onePercent), $debitAmount) >= 0
+                    && self::compareDecimalAmounts(self::addRewardAmounts($debitAmount, $onePercent), $creditAmount) >= 0) {
+                    $candidates[$debit->_ledgerId][] = $credit;
+                    $candidates[$credit->_ledgerId][] = $debit;
+                }
+            }
+        }
+        $covered = $conversions = [];
+        foreach ($debits as $debit) {
+            $matches = $candidates[$debit->_ledgerId] ?? [];
+            if (count($matches) !== 1) {
+                continue;
+            }
+            $credit = $matches[0];
+            if (count($candidates[$credit->_ledgerId]) !== 1) {
+                continue;
+            }
+            // This branch handles the post-2019 global acquisition basis, not historical lot conversions.
+            $earliest = min((float) $debit->time, (float) $credit->time);
+            if ($earliest < (new DateTimeImmutable('2019-01-01', new DateTimeZone('Europe/Paris')))->getTimestamp()) {
+                continue;
+            }
+            $covered[$debit->_ledgerId] = $covered[$credit->_ledgerId] = $debit->_ledgerId;
+            $time = max((float) $debit->time, (float) $credit->time);
+            $date = (new DateTimeImmutable('@' . (int) $time))->setTimezone(new DateTimeZone('Europe/Paris'));
+            $conversions[] = ['_time' => $time, 'date' => $date->format('d/m/Y H:i:s'),
+                'debitAsset' => $debit->asset, 'creditAsset' => $credit->asset,
+                'debitAmount' => self::decimalMagnitude($debit->_reportedAmounts['amount']),
+                'creditAmount' => $credit->_reportedAmounts['amount']];
+        }
+        usort($conversions, static function (array $a, array $b): int { return $b['_time'] <=> $a['_time']; });
+        foreach ($conversions as &$conversion) {
+            unset($conversion['_time']);
+        }
+        unset($conversion);
+        return [$covered, $conversions];
+    }
+
+    private static function compareDecimalAmounts(string $left, string $right): int
+    {
+        [$leftWhole, $leftFraction] = array_pad(explode('.', self::decimalMagnitude($left), 2), 2, '');
+        [$rightWhole, $rightFraction] = array_pad(explode('.', self::decimalMagnitude($right), 2), 2, '');
+        $wholeComparison = strlen($leftWhole) <=> strlen($rightWhole);
+        if ($wholeComparison !== 0) {
+            return $wholeComparison;
+        }
+        $scale = max(strlen($leftFraction), strlen($rightFraction));
+        return strcmp($leftWhole . str_pad($leftFraction, $scale, '0'), $rightWhole . str_pad($rightFraction, $scale, '0'));
     }
 
     private static function decimalMagnitude(string $amount): string

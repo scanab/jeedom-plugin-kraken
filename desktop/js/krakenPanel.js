@@ -28,6 +28,10 @@
       const stakingTransferRows = tax.querySelector('[data-tax-staking-transfers-rows]')
       const stakingTransferTable = tax.querySelector('[data-tax-staking-transfers-table]')
       const noStakingTransfers = tax.querySelector('[data-tax-staking-transfers-empty]')
+      const delisting = tax.querySelector('[data-tax-delisting]')
+      const delistingRows = tax.querySelector('[data-tax-delisting-rows]')
+      const delistingTable = tax.querySelector('[data-tax-delisting-table]')
+      const noDelisting = tax.querySelector('[data-tax-delisting-empty]')
       const portfolio = tax.querySelector('[data-tax-portfolio]')
       const cryptoTransfers = tax.querySelector('[data-tax-crypto-transfers]')
       const transferRows = tax.querySelector('[data-tax-crypto-transfers-rows]')
@@ -164,6 +168,16 @@
             for (const transfer of transfers) {
               appendRow(stakingTransferRows, [transfer.date, transfer.asset, quantity.format(transfer.amount),
                 transfer.debitAsset ?? transfer.spotAsset, transfer.creditAsset ?? transfer.stakedAsset])
+            }
+          }
+          delistingRows.replaceChildren()
+          delisting.hidden = !Array.isArray(report.delistingConversions)
+          if (!delisting.hidden) {
+            noDelisting.hidden = report.delistingConversions.length !== 0
+            delistingTable.hidden = report.delistingConversions.length === 0
+            for (const conversion of report.delistingConversions) {
+              appendRow(delistingRows, [conversion.date, conversion.debitAsset, quantity.format(conversion.debitAmount),
+                conversion.creditAsset, quantity.format(conversion.creditAmount)])
             }
           }
           problemRows.replaceChildren()

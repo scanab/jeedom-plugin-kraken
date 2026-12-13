@@ -268,6 +268,15 @@ $escape = static function (string $text): string {
                         <tbody data-tax-staking-transfers-rows></tbody>
                     </table></div>
                 </section>
+                <section data-tax-delisting hidden>
+                    <h4>{{Conversions de delisting rapprochées}}</h4>
+                    <p class="help-block">{{Conversions USDT vers USDC identifiées par le sous-type delistingconversion : écart maximal de 24 heures, différence de quantité au plus 1 %, sans frais et contrepartie unique. Elles sont traitées comme des échanges crypto-crypto, pas comme des ventes en euros. Une cession pendant une conversion reste à vérifier.}}</p>
+                    <p data-tax-delisting-empty hidden>{{Aucune conversion de delisting rapprochée.}}</p>
+                    <div class="table-responsive" data-tax-delisting-table hidden><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Date de fin (Paris)}}</th><th>{{Actif débité}}</th><th>{{Quantité débitée}}</th><th>{{Actif crédité}}</th><th>{{Quantité créditée}}</th></tr></thead>
+                        <tbody data-tax-delisting-rows></tbody>
+                    </table></div>
+                </section>
                 <section data-tax-problems hidden>
                     <h4>{{Transactions à vérifier}}</h4>
                     <p class="help-block">{{Cette liste regroupe les opérations non prises en charge, les incohérences de soldes et les cessions dont la valorisation est indisponible. Les montants sont hors frais et affichés dans leur actif d’origine. Pour la marge, la liste distingue l’exécution à l’origine du rejet et les écritures dont le rapprochement global n’a pas pu être validé. Une opération signalée n’est pas nécessairement erronée dans Kraken ni imposable. La liste ne lève aucun blocage fiscal.}}</p>

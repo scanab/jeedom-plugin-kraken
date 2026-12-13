@@ -132,6 +132,10 @@ function renderTax(storage = new Map()) {
     '[data-tax-staking-transfers-rows]': rows(),
     '[data-tax-staking-transfers-empty]': { hidden: true },
     '[data-tax-staking-transfers-table]': { hidden: true },
+    '[data-tax-delisting]': { hidden: true },
+    '[data-tax-delisting-rows]': rows(),
+    '[data-tax-delisting-empty]': { hidden: true },
+    '[data-tax-delisting-table]': { hidden: true },
     '[data-tax-portfolio]': rows(),
     '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
     '[data-tax-crypto-transfers-rows]': rows(),
@@ -359,6 +363,28 @@ test('matched staking transfers have a separate audit table and do not appear as
     ['17/04/2026 08:00:00', 'XXBT', '0,125', 'XXBT.F', 'XXBT']
   ])
   assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
+})
+
+test('delisting conversions show both assets and distinct quantities without treating them as staking', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, delistingConversions: [
+    { date: '01/04/2025 08:13:03', debitAsset: 'USDT.F', creditAsset: 'USDC',
+      debitAmount: '0.00051', creditAmount: '0.00050969' }
+  ] } })
+  assert.equal(ui.elements['[data-tax-delisting]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-delisting-table]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-delisting-empty]'].hidden, true)
+  assert.deepEqual(ui.elements['[data-tax-delisting-rows]'].values.map(row => row.map(cell => cell.textContent)), [
+    ['01/04/2025 08:13:03', 'USDT.F', '0,00051', 'USDC', '0,00050969']
+  ])
+})
+
+test('an empty delisting list has an explicit empty state', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, delistingConversions: [] } })
+  assert.equal(ui.elements['[data-tax-delisting]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-delisting-table]'].hidden, true)
+  assert.equal(ui.elements['[data-tax-delisting-empty]'].hidden, false)
 })
 
 test('crypto transfers appear separately with quantities and fees in the asset unit', async () => {

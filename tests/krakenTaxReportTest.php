@@ -203,6 +203,97 @@ expect([[], array_fill(0, 3, 'Transfert non rapproché : plusieurs contreparties
     [$ambiguousLegacy['stakingTransfers'], array_column($ambiguousLegacy['problemTransactions'], 'reason')],
     'Une contrepartie potentielle n’est pas retenue si elle ou l’autre écriture a plusieurs candidats');
 
+$delistingBase = [
+    movement('2025-03-01T10:00:00Z', 'EUR', 'deposit', 'ZEUR', '100', '100'),
+    movement('2025-03-01T10:01:00Z', 'BUY', 'trade', 'ZEUR', '-100', '0'),
+    movement('2025-03-01T10:01:00Z', 'BUY', 'trade', 'USDT', '0.0005115', '0.0005115'),
+    movement('2025-03-01T10:02:00Z', 'F-OUT', 'transfer', 'USDT', '-0.00051', '0.0000015'),
+    movement('2025-03-01T10:02:00Z', 'F-IN', 'transfer', 'USDT.F', '0.00051', '0.00051'),
+];
+$delistingEntries = [
+    movement('2025-03-31T18:54:05+02:00', 'CONVERT-OUT-1', 'transfer', 'USDT.F', '-0.00051', '0'),
+    movement('2025-04-01T08:13:03+02:00', 'CONVERT-IN-1', 'transfer', 'USDC', '0.00050969', '0.00050969'),
+    movement('2025-04-09T12:56:56+02:00', 'CONVERT-OUT-2', 'transfer', 'USDT', '-0.0000015', '0'),
+    movement('2025-04-09T16:44:17+02:00', 'CONVERT-IN-2', 'transfer', 'USDC', '0.0000015', '0.00051119'),
+];
+foreach ($delistingEntries as $entry) {
+    $entry->subtype = 'delistingconversion';
+}
+$delistingDate = new DateTimeImmutable('2025-05-01T10:00:00Z');
+$delistingQuote = static function (): ?float { return 1.0; };
+$delistingReport = TaxReport::summarize(array_reverse(array_merge($delistingBase, $delistingEntries)),
+    $delistingDate, true, $delistingQuote);
+expect([[], 2, 100.0, 'noSales', 0.0, 0.0], [
+    $delistingReport['problemTransactions'], count($delistingReport['delistingConversions']),
+    $delistingReport['years'][0]['basis'], $delistingReport['years'][0]['status'],
+    $delistingReport['years'][0]['proceeds'], $delistingReport['years'][0]['gain'],
+], 'Les deux conversions de la capture sont des échanges crypto-crypto sans nouveau coût ni cession EUR');
+expect([
+    ['date' => '09/04/2025 16:44:17', 'debitAsset' => 'USDT', 'creditAsset' => 'USDC',
+        'debitAmount' => '0.0000015', 'creditAmount' => '0.0000015'],
+    ['date' => '01/04/2025 08:13:03', 'debitAsset' => 'USDT.F', 'creditAsset' => 'USDC',
+        'debitAmount' => '0.00051', 'creditAmount' => '0.00050969'],
+], $delistingReport['delistingConversions'], 'Les montants différents restent affichés séparément, sans assimiler USDT et USDC au même actif');
+
+foreach (['fee', 'amount', 'precision', 'delay', 'subtype', 'asset', 'credit-alias', 'debit-alias', 'ambiguity'] as $case) {
+    $entries = array_map(static function (stdClass $entry): stdClass { return clone $entry; }, array_slice($delistingEntries, 0, 2));
+    switch ($case) {
+        case 'fee': $entries[0]->fee = '0.00000001'; break;
+        case 'amount': $entries[1]->amount = $entries[1]->balance = '0.0005'; break;
+        case 'precision': $entries[1]->amount = $entries[1]->balance = '0.000504899999999999999999'; break;
+        case 'delay': $entries[1]->time = $entries[0]->time + 86400.01; break;
+        case 'subtype': $entries[1]->subtype = ''; break;
+        case 'asset': $entries[1]->asset = 'DAI'; break;
+        case 'credit-alias': $entries[1]->asset = 'USDC.F'; break;
+        case 'debit-alias': $entries[0]->asset = 'USDT.S'; break;
+        case 'ambiguity':
+            $extra = clone $entries[1];
+            $extra->refid = 'OTHER-CREDIT';
+            $extra->time++;
+            $extra->balance = '0.00101938';
+            $entries[] = $extra;
+            break;
+    }
+    $report = TaxReport::summarize(array_reverse(array_merge($delistingBase, $entries)),
+        $delistingDate, true, $delistingQuote);
+    expect([[], 'incomplete'], [$report['delistingConversions'], $report['years'][0]['status']],
+        'Le rapprochement de delisting reste bloqué pour : ' . $case);
+}
+
+$boundaryEntries = array_map(static function (stdClass $entry): stdClass { return clone $entry; }, array_slice($delistingEntries, 0, 2));
+$boundaryEntries[1]->time = $boundaryEntries[0]->time + 86400;
+$boundaryEntries[1]->amount = $boundaryEntries[1]->balance = '0.0005049';
+$boundaryReport = TaxReport::summarize(array_reverse(array_merge($delistingBase, $boundaryEntries)),
+    $delistingDate, true, $delistingQuote);
+expect(1, count($boundaryReport['delistingConversions']), 'Les limites de 24 h et 1 % sont inclusives');
+
+$duringConversion = [
+    movement('2025-03-31T19:00:00+02:00', 'SALE', 'trade', 'USDT', '-0.0000015', '0'),
+    movement('2025-03-31T19:00:00+02:00', 'SALE', 'trade', 'ZEUR', '400', '400'),
+];
+$report = TaxReport::summarize(array_reverse(array_merge($delistingBase, array_slice($delistingEntries, 0, 2), $duringConversion)),
+    $delistingDate, true, $delistingQuote);
+expect(['incomplete', null, 1], [$report['years'][0]['status'], $report['years'][0]['sales'][0]['gain'],
+    count($report['delistingConversions'])], 'Une vente entre les deux écritures ne produit pas un résultat fiscal sur une valorisation partielle');
+expect(true, strpos($report['problemTransactions'][0]['reason'], 'Cession pendant une conversion') !== false,
+    'La vente pendant une conversion est explicitement signalée');
+
+$yearBoundaryEntries = array_map(static function (stdClass $entry): stdClass { return clone $entry; }, array_slice($delistingEntries, 0, 2));
+$yearBoundaryEntries[0]->time = strtotime('2025-12-31T23:00:00+01:00');
+$yearBoundaryEntries[1]->time = strtotime('2026-01-01T01:00:00+01:00');
+$report = TaxReport::summarize(array_reverse(array_merge($delistingBase, $yearBoundaryEntries)),
+    new DateTimeImmutable('2026-01-02'), true, $delistingQuote);
+expect([null, 'Conversion de delisting en cours à la date de valorisation', true],
+    [$report['years'][1]['value'], $report['years'][1]['valueReason'], $report['years'][0]['value'] !== null],
+    'Une conversion traversant le 31 décembre masque seulement la valorisation pendant le transit');
+$historicalConversions = array_map(static function (stdClass $entry): stdClass { return clone $entry; }, array_slice($delistingEntries, 0, 2));
+foreach ($historicalConversions as $entry) {
+    $entry->time -= 7 * 365 * 86400;
+}
+$report = TaxReport::summarize(array_reverse($historicalConversions), $delistingDate, true, $delistingQuote);
+expect([[], 'incomplete'], [$report['delistingConversions'], $report['years'][0]['status']],
+    'La reconnaissance de delisting ne masque pas un historique antérieur à 2019');
+
 $stakeDebit = movement('2026-01-10T10:00:00Z', 'PRIVATE-DEBIT', 'transfer', 'XXBT', '-0.1250', '0.875');
 $stakeCredit = movement('2026-01-10T10:00:00Z', 'PRIVATE-CREDIT', 'transfer', 'XXBT.F', '0.125', '0.125');
 $stakeDebit->time += 0.5;
