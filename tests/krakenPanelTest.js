@@ -141,6 +141,10 @@ function renderTax(storage = new Map(), savedEquipmentFixture = null) {
     '[data-tax-staking-rewards-rows]': rows(),
     '[data-tax-staking-rewards-empty]': { hidden: true },
     '[data-tax-staking-rewards-table]': { hidden: true },
+    '[data-tax-airdrops]': { hidden: true },
+    '[data-tax-airdrops-rows]': rows(),
+    '[data-tax-airdrops-empty]': { hidden: true },
+    '[data-tax-airdrops-table]': { hidden: true },
     '[data-tax-staking-transfers]': { hidden: true },
     '[data-tax-staking-transfers-rows]': rows(),
     '[data-tax-staking-transfers-empty]': { hidden: true },
@@ -398,6 +402,21 @@ test('a report without staking rewards shows an explicit empty state', async () 
   assert.equal(ui.elements['[data-tax-staking-rewards]'].hidden, false)
   assert.equal(ui.elements['[data-tax-staking-rewards-table]'].hidden, true)
   assert.equal(ui.elements['[data-tax-staking-rewards-empty]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-airdrops]'].hidden, true)
+})
+
+test('airdrop credits are displayed separately from staking rewards', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, stakingRewards: [], airdrops: [
+    { year: 2024, provisional: false, asset: 'FLR', count: 2, amount: '2.1502' }
+  ] } })
+  assert.equal(ui.elements['[data-tax-airdrops]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-airdrops-table]'].hidden, false)
+  assert.equal(ui.elements['[data-tax-airdrops-empty]'].hidden, true)
+  assert.deepEqual(ui.elements['[data-tax-airdrops-rows]'].values.map(row => row.map(cell => cell.textContent)), [
+    ['2024', 'FLR', 2, '2,1502']
+  ])
+  assert.deepEqual(ui.elements['[data-tax-staking-rewards-rows]'].values, [])
 })
 
 test('matched staking transfers have a separate audit table and do not appear as problems', async () => {

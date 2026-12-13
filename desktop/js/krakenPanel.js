@@ -21,10 +21,6 @@
       const problemRows = tax.querySelector('[data-tax-problems-rows]')
       const problemTable = tax.querySelector('[data-tax-problems-table]')
       const noProblems = tax.querySelector('[data-tax-problems-empty]')
-      const stakingRewards = tax.querySelector('[data-tax-staking-rewards]')
-      const rewardRows = tax.querySelector('[data-tax-staking-rewards-rows]')
-      const rewardTable = tax.querySelector('[data-tax-staking-rewards-table]')
-      const noRewards = tax.querySelector('[data-tax-staking-rewards-empty]')
       const stakingTransfers = tax.querySelector('[data-tax-staking-transfers]')
       const stakingTransferRows = tax.querySelector('[data-tax-staking-transfers-rows]')
       const stakingTransferTable = tax.querySelector('[data-tax-staking-transfers-table]')
@@ -99,21 +95,27 @@
         return data.result
       }
 
+      function renderCryptoCredits(name, credits) {
+        const section = tax.querySelector(`[data-tax-${name}]`)
+        const rows = tax.querySelector(`[data-tax-${name}-rows]`)
+        rows.replaceChildren()
+        section.hidden = !Array.isArray(credits)
+        if (!section.hidden) {
+          tax.querySelector(`[data-tax-${name}-empty]`).hidden = credits.length !== 0
+          tax.querySelector(`[data-tax-${name}-table]`).hidden = credits.length === 0
+          for (const credit of credits) {
+            appendRow(rows, [yearLabel(credit), credit.asset, credit.count, quantity.format(credit.amount)])
+          }
+        }
+      }
+
       function renderReport(report, saved = false) {
         years.replaceChildren()
         openingBasis.hidden = !report.openingBasisReason
         openingBasis.textContent = openingBasis.hidden ? '' : `${tax.dataset.openingBasis} — ${report.openingBasisReason}`
         marginNote.hidden = report.marginReconciled !== true
-        rewardRows.replaceChildren()
-        stakingRewards.hidden = !Array.isArray(report.stakingRewards)
-        if (!stakingRewards.hidden) {
-          const rewards = report.stakingRewards
-          noRewards.hidden = rewards.length !== 0
-          rewardTable.hidden = rewards.length === 0
-          for (const reward of rewards) {
-            appendRow(rewardRows, [yearLabel(reward), reward.asset, reward.count, quantity.format(reward.amount)])
-          }
-        }
+        renderCryptoCredits('staking-rewards', report.stakingRewards)
+        renderCryptoCredits('airdrops', report.airdrops)
         stakingTransferRows.replaceChildren()
         stakingTransfers.hidden = !Array.isArray(report.stakingTransfers)
         if (!stakingTransfers.hidden) {

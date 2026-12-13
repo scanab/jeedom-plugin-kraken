@@ -116,7 +116,7 @@ final class TaxReport
         $snapshots = [];
         $rows = [];
         $cryptoTransfers = [];
-        $stakingRewards = [];
+        $creditsByKind = ['stakingRewards' => [], 'airdrops' => []];
         foreach (range($firstYear, $currentYear) as $year) {
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             if ($year === self::FIRST_TAX_YEAR) {
@@ -139,7 +139,7 @@ final class TaxReport
                 'purchases' => 0.0, 'proceeds' => 0.0, 'fees' => 0.0, 'sales' => [], 'gain' => null, 'recovered' => null,
                 'basis' => null, 'value' => null, 'valueReason' => null, 'partialValue' => null, 'missingRates' => [],
                 'status' => 'noSales', 'reason' => null];
-            $rewardsByAsset = [];
+            $annualCredits = [];
             $recovered = $gain = 0.0;
             foreach ($byYear[$year] ?? [] as [$date, $group]) {
                 $time = (float) $group[0]->time;
@@ -157,13 +157,14 @@ final class TaxReport
                         $after[$entry->asset] = $entry->balance;
                     }
                 }
-                $rewardAsset = self::stakingRewardAsset($group[0]);
-                if ($rewardAsset !== null) {
-                    $reward = $rewardsByAsset[$rewardAsset] ?? ['year' => $year, 'provisional' => $row['provisional'],
-                        'asset' => $rewardAsset, 'count' => 0, 'amount' => '0'];
-                    $reward['count']++;
-                    $reward['amount'] = self::addRewardAmounts($reward['amount'], $group[0]->_reportedAmounts['amount']);
-                    $rewardsByAsset[$rewardAsset] = $reward;
+                $credit = self::cryptoCredit($group[0]);
+                if ($credit !== null) {
+                    [$kind, $asset] = $credit;
+                    $total = $annualCredits[$kind][$asset] ?? ['year' => $year, 'provisional' => $row['provisional'],
+                        'asset' => $asset, 'count' => 0, 'amount' => '0'];
+                    $total['count']++;
+                    $total['amount'] = self::addRewardAmounts($total['amount'], $group[0]->_reportedAmounts['amount']);
+                    $annualCredits[$kind][$asset] = $total;
                 }
 
                 $taxGroup = array_values(array_filter($group, static function (stdClass $entry) use ($coveredLedgerIds): bool {
@@ -224,7 +225,10 @@ final class TaxReport
                         $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                         $groupProblems[] = __('Mouvement EUR non reconnu', __FILE__);
                     }
-                } elseif ($rewardAsset !== null) {
+                } elseif (($credit[0] ?? null) === 'airdrops') {
+                    $basisProblem = $basisProblem ?? sprintf(__('Airdrop : capital fiscal à vérifier (%s, %s)', __FILE__),
+                        $credit[1], $date->format('d/m/Y'));
+                } elseif ($credit !== null) {
                     if ($historyProblem === null) {
                         $reason = __('Récompense de staking ou Earn : traitement fiscal non pris en charge', __FILE__);
                         $historyProblem = $reason . ' (' . $date->format('d/m/Y') . ')';
@@ -382,9 +386,9 @@ final class TaxReport
             }
             $row['composition'] = isset($snapshots[$year]) ? self::portfolioComposition($snapshots[$year]) : null;
             $rows[$year] = $row;
-            if ($rewardsByAsset !== []) {
-                ksort($rewardsByAsset, SORT_STRING);
-                $stakingRewards[] = array_values($rewardsByAsset);
+            foreach ($annualCredits as $kind => $byAsset) {
+                ksort($byAsset, SORT_STRING);
+                $creditsByKind[$kind][] = array_values($byAsset);
             }
         }
 
@@ -418,21 +422,24 @@ final class TaxReport
             'marginReconciled' => $marginGroups !== [],
             'problemTransactions' => $problemTransactions,
             'cryptoTransfers' => array_reverse($cryptoTransfers),
-            'stakingRewards' => array_merge([], ...array_reverse($stakingRewards)),
+            'stakingRewards' => array_merge([], ...array_reverse($creditsByKind['stakingRewards'])),
+            'airdrops' => array_merge([], ...array_reverse($creditsByKind['airdrops'])),
             'stakingTransfers' => $stakingTransfers,
             'delistingConversions' => $delistingConversions];
     }
 
-    private static function stakingRewardAsset(stdClass $entry): ?string
+    private static function cryptoCredit(stdClass $entry): ?array
     {
         if ($entry->aclass !== 'currency' || $entry->amount <= 0
-            || !(($entry->type === 'staking' && $entry->subtype === '')
-                || (in_array($entry->type, ['staking', 'earn'], true) && $entry->subtype === 'reward'))) {
+            || !in_array($entry->type, ['staking', 'earn'], true)
+            || !(in_array($entry->subtype, ['reward', 'airdrop'], true) || ($entry->type === 'staking' && $entry->subtype === ''))) {
             return null;
         }
-
         $asset = strtoupper(Market::underlyingAsset($entry->asset));
-        return self::isFiatAsset($asset) ? null : $asset;
+        if (self::isFiatAsset($asset)) {
+            return null;
+        }
+        return [$entry->subtype === 'airdrop' ? 'airdrops' : 'stakingRewards', $asset];
     }
 
     private static function isFiatAsset(string $asset): bool

@@ -289,6 +289,15 @@ $escape = static function (string $text): string {
                         <tbody data-tax-staking-rewards-rows></tbody>
                     </table></div>
                 </section>
+                <section data-tax-airdrops hidden>
+                    <h4>{{Airdrops par année}}</h4>
+                    <p class="help-block">{{Quantités créditées hors frais, par crypto et par année civile (heure de Paris). Les crédits sont inclus dans le suivi du portefeuille. Leur coût d’acquisition fiscal reste à vérifier.}}</p>
+                    <p data-tax-airdrops-empty hidden>{{Aucun airdrop crypto repéré dans le registre lu.}}</p>
+                    <div class="table-responsive" data-tax-airdrops-table hidden><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Année}}</th><th>{{Crypto}}</th><th>{{Nombre de crédits}}</th><th>{{Quantité totale hors frais}}</th></tr></thead>
+                        <tbody data-tax-airdrops-rows></tbody>
+                    </table></div>
+                </section>
                 <section data-tax-staking-transfers hidden>
                     <h4>{{Transferts Spot ↔ staking rapprochés}}</h4>
                     <p class="help-block">{{Ces transferts internes ont été rapprochés par référence Kraken ou par correspondance unique. Sans référence commune, les écritures doivent avoir le même horodatage, sauf pour les sous-types complémentaires spottostaking et stakingfromspot, qui peuvent être séparés de deux minutes au maximum. Le débit et le crédit portent sur la même crypto, avec une quantité identique et sans frais. Ils ne sont pas traités comme des achats, cessions ou récompenses.}}</p>

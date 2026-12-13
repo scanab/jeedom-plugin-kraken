@@ -345,6 +345,25 @@ expect(true, strpos($transferLogs[0], '10/01/2026 10:00:00.5 UTC') !== false
     && !preg_match('/PRIVATE-|0\\.125|0\\.001/', implode("\n", $transferLogs)),
     'Les diagnostics indiquent l’instant et le motif sans publier les références ni les montants');
 
+$airdropOne = movement('2024-04-08T13:25:00Z', 'FLR-A', 'staking', 'FLR.S', '1.0997', '1.0997');
+$airdropOne->subtype = 'airdrop';
+$airdropTwo = movement('2024-04-22T13:25:00Z', 'FLR-B', 'staking', 'FLR.S', '1.0505', '2.1502');
+$airdropTwo->subtype = 'airdrop';
+$airdropReport = TaxReport::summarize(array_reverse([
+    $airdropOne,
+    $airdropTwo,
+    movement('2026-01-15T11:00:00Z', 'SELL-FLR', 'trade', 'FLR.S', '-1', '1.1502'),
+    movement('2026-01-15T11:00:00Z', 'SELL-FLR', 'trade', 'ZEUR', '100', '100'),
+]), $date, true, static function (): float { return 100.0; }, null, [], [], true);
+expect([['year' => 2024, 'provisional' => false, 'asset' => 'FLR', 'count' => 2, 'amount' => '2.1502']],
+    $airdropReport['airdrops'], 'Les crédits FLR.S reconnus sont regroupés séparément sous FLR');
+[$airdropYear] = $airdropReport['years'];
+expect([[], [], ['FLR' => 1.1502], 115.02, 215.02, 'incomplete', null], [
+    $airdropReport['stakingRewards'], $airdropReport['problemTransactions'], $airdropYear['composition'],
+    round($airdropYear['value'], 2), round($airdropYear['sales'][0]['walletValue'], 2), $airdropYear['status'], $airdropYear['gain'],
+], 'L’airdrop modifie les soldes et la valorisation sans supposer un coût fiscal nul ni bloquer le suivi du portefeuille');
+expect('Airdrop : capital fiscal à vérifier (FLR, 08/04/2024)', $airdropYear['reason'], 'Le motif de vérification est explicite');
+
 $earnAtom = movement('2022-01-02T10:00:00Z', 'EARN', 'earn', 'ATOM', '0.000000000000000001', '0.000000000000000001');
 $earnAtom->subtype = 'reward';
 $earnAllocation = movement('2022-01-02T09:00:00Z', 'ALLOC', 'earn', 'ATOM.B', '1', '1');
