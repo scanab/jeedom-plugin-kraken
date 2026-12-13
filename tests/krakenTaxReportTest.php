@@ -122,26 +122,72 @@ expect([
 ], $stakingReport['stakingRewards'], 'La récompense Earn est comptée sous la crypto sous-jacente, sans les transferts');
 expect([
     ['date' => '01/03/2026 12:00:01', 'year' => 2026, 'asset' => 'XETH', 'amount' => '0.5',
-        'spotAsset' => 'XETH', 'stakedAsset' => 'XETH.B'],
+        'debitAsset' => 'XETH', 'creditAsset' => 'XETH.B'],
 ], $stakingReport['stakingTransfers'], 'Le transfert apparié est visible sans être assimilé à une cession');
 
 $unmatchedStakeDebit = clone $toStaking;
 $unmatchedStakeCredit = clone $stakedCredit;
 $unmatchedStakeCredit->refid = 'OTHER-STAKE-REF';
+$unmatchedStakeCredit->time = $unmatchedStakeDebit->time + 0.25;
 $unmatchedStakeReport = TaxReport::summarize(
     array_merge([$stakingReward, $unmatchedStakeCredit, $unmatchedStakeDebit], $ledger), $date, true, $price
 );
 expect([[], 2], [$unmatchedStakeReport['stakingTransfers'], count($unmatchedStakeReport['problemTransactions'])],
-    'Deux écritures sans référence identique restent à vérifier au lieu d’être appariées par date ou quantité seule');
+    'Deux écritures avec des références et des fractions de seconde différentes restent à vérifier');
 
 $mismatchedStakeCredit = clone $stakedCredit;
-$mismatchedStakeCredit->amount = '0.50000001';
-$mismatchedStakeCredit->balance = '0.50000001';
+$mismatchedStakeCredit->time = $toStaking->time;
+$mismatchedStakeCredit->amount = '0.500000000000000001';
+$mismatchedStakeCredit->balance = '0.500000000000000001';
 $mismatchedStakeReport = TaxReport::summarize(
     array_merge([$stakingReward, $mismatchedStakeCredit, $toStaking], $ledger), $date, true, $price
 );
 expect([[], 2], [$mismatchedStakeReport['stakingTransfers'], count($mismatchedStakeReport['problemTransactions'])],
     'Des quantités différentes ne sont pas traitées comme un transfert équilibré');
+
+$stakeDebit = movement('2026-01-10T10:00:00Z', 'PRIVATE-DEBIT', 'transfer', 'XXBT', '-0.1250', '0.875');
+$stakeCredit = movement('2026-01-10T10:00:00Z', 'PRIVATE-CREDIT', 'transfer', 'XXBT.F', '0.125', '0.125');
+$stakeDebit->time += 0.5;
+$stakeCredit->time += 0.5;
+$stakeHistory = [
+    movement('2026-01-01T10:00:00Z', 'D', 'deposit', 'ZEUR', '400', '400'),
+    movement('2026-01-01T10:01:00Z', 'B', 'trade', 'ZEUR', '-400', '0'),
+    movement('2026-01-01T10:01:00Z', 'B', 'trade', 'XXBT', '1', '1'),
+];
+$sameTimeSale = [
+    movement('2026-01-10T10:00:00Z', 'S', 'trade', 'XXBT', '-0.5', '0.375'),
+    movement('2026-01-10T10:00:00Z', 'S', 'trade', 'ZEUR', '500', '500'),
+];
+foreach ($sameTimeSale as $entry) {
+    $entry->time += 0.5;
+}
+$stakeReport = TaxReport::summarize(array_reverse(array_merge($stakeHistory, [$stakeDebit], $sameTimeSale, [$stakeCredit])),
+    $date, true, static function (string $asset): ?float { return $asset === 'XXBT' ? 1000.0 : null; });
+expect(['profit', 1000.0, 300.0, []], [$stakeReport['years'][0]['status'], $stakeReport['years'][0]['sales'][0]['portfolio'],
+    $stakeReport['years'][0]['gain'], $stakeReport['problemTransactions']],
+    'Le transfert sans refid commun est neutre même lorsqu’une cession intervient au même instant');
+expect([
+    ['date' => '10/01/2026 11:00:00', 'year' => 2026, 'asset' => 'XXBT', 'amount' => '0.125',
+        'debitAsset' => 'XXBT', 'creditAsset' => 'XXBT.F'],
+], $stakeReport['stakingTransfers'], 'Deux transferts de type transfer sans sous-type sont appariés par instant et crypto équivalente');
+
+$ambiguousCredit = clone $stakeCredit;
+$ambiguousCredit->refid = 'PRIVATE-AMBIGUOUS';
+$ambiguousCredit->balance = '0.25';
+$withFeeDebit = movement('2026-01-12T10:00:00Z', 'PRIVATE-FEE', 'transfer', 'XXBT', '-0.25', '0.624', '0.001');
+$withoutFeeCredit = movement('2026-01-12T10:00:00Z', 'PRIVATE-NOFEE', 'transfer', 'XXBT.F', '0.25', '0.5');
+$transferLogs = [];
+$ambiguousReport = TaxReport::summarize(array_reverse(array_merge($stakeHistory, [
+    $stakeDebit, $stakeCredit, $ambiguousCredit, $withFeeDebit, $withoutFeeCredit,
+])), $date, true, $price, static function (string $message) use (&$transferLogs): void { $transferLogs[] = $message; });
+expect([[], 'incomplete', 5, 5], [$ambiguousReport['stakingTransfers'], $ambiguousReport['years'][0]['status'],
+    count($ambiguousReport['problemTransactions']), count($transferLogs)],
+    'Une correspondance ambiguë ou avec frais reste bloquante, avec un diagnostic pour chaque ligne même après le premier blocage');
+expect(true, strpos($transferLogs[0], '10/01/2026 10:00:00.5 UTC') !== false
+    && strpos($transferLogs[0], 'plusieurs écritures candidates') !== false
+    && strpos($transferLogs[3], 'frais non nuls') !== false
+    && !preg_match('/PRIVATE-|0\\.125|0\\.001/', implode("\n", $transferLogs)),
+    'Les diagnostics indiquent l’instant et le motif sans publier les références ni les montants');
 
 $earnAtom = movement('2022-01-02T10:00:00Z', 'EARN', 'earn', 'ATOM', '0.000000000000000001', '0.000000000000000001');
 $earnAtom->subtype = 'reward';
@@ -210,6 +256,16 @@ $sale2018 = array_map(static function (stdClass $entry): stdClass {
 [$fiscal, $historic] = TaxReport::summarize(array_reverse(array_merge($oldMovements, $sale2018)), $openingReportDate, true, $price)['years'];
 expect([500.0, [], null, 'noSales', 0.0], [$historic['proceeds'], $historic['sales'], $historic['gain'], $fiscal['status'], $fiscal['basis']],
     'Une vente intégrale avant 2019 retire le coût de l’actif du capital de départ, sans appliquer le 2086 à la vente');
+
+$oldStakeReport = TaxReport::summarize(array_reverse(array_merge($oldMovements, [
+    movement('2018-05-01T10:00:00Z', 'OUT', 'transfer', 'XXBT', '-0.125', '0.875'),
+    movement('2018-05-01T10:00:00Z', 'IN', 'transfer', 'XXBT.F', '0.125', '0.125'),
+    movement('2018-06-01T10:00:00Z', 'SALE', 'trade', 'XXBT', '-0.875', '0'),
+    movement('2018-06-01T10:00:00Z', 'SALE', 'trade', 'ZEUR', '400', '520'),
+])), $openingReportDate, true, $price);
+expect(['noSales', 31.875, null], [$oldStakeReport['years'][0]['status'], $oldStakeReport['years'][0]['basis'],
+    $oldStakeReport['openingBasisReason']],
+    'Vendre tout le solde Spot avant 2019 conserve le coût des unités transférées et encore détenues en staking');
 
 $partialSale = [
     movement('2018-07-01T10:00:00Z', 'P', 'trade', 'XXBT', '-0.25', '0.74', '0.01'),
@@ -290,7 +346,10 @@ expect([
     'Bilan fiscal : opération non prise en charge le 26/04/2018 23:44:31 UTC — ' . $noMarginHistory . ' (2 écriture(s)) : '
     . 'type="trade", subtype="margin", aclass="currency", asset="ZEUR", signe du montant=-, signe des frais=+ ; '
     . 'type="trade", subtype="", aclass="currency", asset="XXBT", signe du montant=+, signe des frais=0.',
-], $diagnostics, 'Seule l’opération signalée est détaillée en UTC, sans montants, soldes ni référence');
+    'Bilan fiscal : opération non prise en charge le 27/04/2018 12:00:00 UTC — '
+    . 'Transfert non rapproché : actif non crypto ou classe non prise en charge (1 écriture(s)) : '
+    . 'type="transfer", subtype="", aclass="currency", asset="ZEUR", signe du montant=+, signe des frais=0.',
+], $diagnostics, 'Le premier blocage et les transferts non rapprochés sont détaillés sans montants, soldes ni référence');
 $problems = TaxReport::summarize(array_reverse(array_merge($oldMovements, [
     $margin,
     movement('2018-04-26T23:44:31Z', 'REFERENCE-PRIVEE', 'trade', 'XXBT', '0.25', '1.25'),
@@ -298,7 +357,8 @@ $problems = TaxReport::summarize(array_reverse(array_merge($oldMovements, [
 ])), $openingReportDate, true, $price)['problemTransactions'];
 expect([
     ['date' => '27/04/2018 14:00:00', 'source' => 'Ledgers', 'type' => 'transfer', 'asset' => 'ZEUR',
-        'reason' => 'type d’opération hors périmètre', 'movements' => [['asset' => 'ZEUR', 'amount' => '1', 'fee' => '0']]],
+        'reason' => 'Transfert non rapproché : actif non crypto ou classe non prise en charge',
+        'movements' => [['asset' => 'ZEUR', 'amount' => '1', 'fee' => '0']]],
     ['date' => '27/04/2018 01:44:31', 'source' => 'Ledgers', 'type' => 'trade', 'asset' => 'ZEUR / XXBT',
         'reason' => $noMarginHistory, 'movements' => [
             ['asset' => 'ZEUR', 'amount' => '-11.12', 'fee' => '0.13'],

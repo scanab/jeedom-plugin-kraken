@@ -163,7 +163,7 @@
             stakingTransferTable.hidden = transfers.length === 0
             for (const transfer of transfers) {
               appendRow(stakingTransferRows, [transfer.date, transfer.asset, quantity.format(transfer.amount),
-                transfer.spotAsset, transfer.stakedAsset])
+                transfer.debitAsset ?? transfer.spotAsset, transfer.creditAsset ?? transfer.stakedAsset])
             }
           }
           problemRows.replaceChildren()

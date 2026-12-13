@@ -347,13 +347,16 @@ test('matched staking transfers have a separate audit table and do not appear as
   const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
   await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, stakingRewards: [], stakingTransfers: [
     { date: '17/04/2026 04:39:58', year: 2026, asset: 'NEAR', amount: '1.50005181',
-      spotAsset: 'NEAR', stakedAsset: 'NEAR.B' }
+      spotAsset: 'NEAR', stakedAsset: 'NEAR.B' },
+    { date: '17/04/2026 08:00:00', year: 2026, asset: 'XXBT', amount: '0.125',
+      debitAsset: 'XXBT.F', creditAsset: 'XXBT' }
   ], problemTransactions: [] } })
   assert.equal(ui.elements['[data-tax-staking-transfers]'].hidden, false)
   assert.equal(ui.elements['[data-tax-staking-transfers-table]'].hidden, false)
   assert.equal(ui.elements['[data-tax-staking-transfers-empty]'].hidden, true)
   assert.deepEqual(ui.elements['[data-tax-staking-transfers-rows]'].values.map(row => row.map(cell => cell.textContent)), [
-    ['17/04/2026 04:39:58', 'NEAR', '1,50005181', 'NEAR', 'NEAR.B']
+    ['17/04/2026 04:39:58', 'NEAR', '1,50005181', 'NEAR', 'NEAR.B'],
+    ['17/04/2026 08:00:00', 'XXBT', '0,125', 'XXBT.F', 'XXBT']
   ])
   assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
 })
