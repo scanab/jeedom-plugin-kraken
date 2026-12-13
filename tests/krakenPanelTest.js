@@ -145,6 +145,8 @@ function renderTax(storage = new Map(), savedEquipmentFixture = null) {
     '[data-tax-airdrops-rows]': rows(),
     '[data-tax-airdrops-empty]': { hidden: true },
     '[data-tax-airdrops-table]': { hidden: true },
+    '[data-tax-margin-summary]': { hidden: true },
+    '[data-tax-margin-summary-rows]': rows(),
     '[data-tax-staking-transfers]': { hidden: true },
     '[data-tax-staking-transfers-rows]': rows(),
     '[data-tax-staking-transfers-empty]': { hidden: true },
@@ -417,6 +419,17 @@ test('airdrop credits are displayed separately from staking rewards', async () =
     ['2024', 'FLR', 2, '2,1502']
   ])
   assert.deepEqual(ui.elements['[data-tax-staking-rewards-rows]'].values, [])
+})
+
+test('margin ledger profit and financing fees are displayed separately from spot sales', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, marginSummary: [
+    { year: 2018, provisional: false, asset: 'ZEUR', count: 6, gross: 0.1068, fees: 0.066, rollover: 0.006, net: 0.0348 }
+  ] } })
+  assert.equal(ui.elements['[data-tax-margin-summary]'].hidden, false)
+  assert.deepEqual(ui.elements['[data-tax-margin-summary-rows]'].values.map(row => row.map(cell => cell.textContent)), [
+    ['2018', 'ZEUR', 6, '0,1068', '0,066', '0,006', '0,0348']
+  ])
 })
 
 test('matched staking transfers have a separate audit table and do not appear as problems', async () => {

@@ -29,7 +29,8 @@ final class TaxReport
         ?callable $onDiagnostic = null,
         array $marginTrades = [],
         array $tradePairAssets = [],
-        bool $archiveValuations = false
+        bool $archiveValuations = false,
+        bool $ledgerReporting = false
     ): array
     {
         $paris = new DateTimeZone('Europe/Paris');
@@ -46,16 +47,17 @@ final class TaxReport
             $entry->_ledgerId = (string) $ledgerId;
             $normalizedLedger[(string) $ledgerId] = $entry;
         }
-        [$marginGroups, $coveredLedgerIds, $marginReason, $problemTransactions] = self::marginTradeGroups(
-            $normalizedLedger, $marginTrades, $tradePairAssets, $cutoff, $onDiagnostic
-        );
+        [$marginGroups, $coveredLedgerIds, $marginReason, $problemTransactions] = $ledgerReporting
+            ? [[], [], null, []]
+            : self::marginTradeGroups($normalizedLedger, $marginTrades, $tradePairAssets, $cutoff, $onDiagnostic);
         [$delistingIds, $delistingConversions] = self::delistingConversionGroups($normalizedLedger, $coveredLedgerIds);
         [$stakingPairs, $unmatchedTransfers] = self::stakingTransferGroups($normalizedLedger, $coveredLedgerIds);
         $stakingTransferIds = $delayedStakingIds = $stakingAliases = $stakingTransfers = [];
         foreach ($stakingPairs as [$debit, $credit, $asset]) {
             $stakingTransferIds[$debit->_ledgerId] = $debit->_ledgerId;
             // Apply both sides together when they share an instant, including when a sale has that timestamp.
-            $sameTime = (float) $credit->time === (float) $debit->time;
+            $sameTime = (float) $credit->time === (float) $debit->time
+                || ($debit->asset === $credit->asset && $debit->subtype === 'migration');
             $stakingTransferIds[$credit->_ledgerId] = $sameTime ? $debit->_ledgerId : $credit->_ledgerId;
             if (!$sameTime) {
                 $delayedStakingIds[$credit->_ledgerId] = $delayedStakingIds[$debit->_ledgerId] = $debit->_ledgerId;
@@ -119,6 +121,7 @@ final class TaxReport
         $rows = [];
         $cryptoTransfers = [];
         $creditsByKind = ['stakingRewards' => [], 'airdrops' => []];
+        $marginSummary = [];
         foreach (range($firstYear, $currentYear) as $year) {
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             if ($year === self::FIRST_TAX_YEAR) {
@@ -233,6 +236,26 @@ final class TaxReport
                     } else {
                         $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                         $groupProblems[] = __('Mouvement EUR non reconnu', __FILE__);
+                    }
+                } elseif ($ledgerReporting && count($taxGroup) === 1 && $first->aclass === 'currency'
+                    && (($first->type === 'margin' && self::isFiatAsset($first->asset))
+                        || ($first->type === 'rollover' && self::isFiatAsset($first->asset) && $first->amount === 0.0))) {
+                    $asset = $first->asset;
+                    $summary = $marginSummary[$year][$asset] ?? ['year' => $year, 'provisional' => $row['provisional'],
+                        'asset' => $asset, 'count' => 0, 'gross' => 0.0, 'fees' => 0.0, 'rollover' => 0.0, 'net' => 0.0];
+                    $summary['count']++;
+                    $summary['gross'] += $first->amount;
+                    $summary[$first->type === 'rollover' ? 'rollover' : 'fees'] += $first->fee;
+                    $summary['net'] += $first->amount - $first->fee;
+                    $marginSummary[$year][$asset] = $summary;
+                    $basisProblem = $basisProblem ?? __('Opérations sur marge : résultat séparé, traitement fiscal à vérifier', __FILE__);
+                } elseif ($ledgerReporting && count($taxGroup) === 1 && $first->type === 'transfer' && $first->aclass === 'currency'
+                    && $first->amount > 0 && $first->fee === 0.0 && !self::isFiatAsset(Market::underlyingAsset($first->asset))) {
+                    $reason = __('Crédit crypto non rapproché : origine et capital fiscal à vérifier', __FILE__);
+                    $basisProblem = $basisProblem ?? $reason . ' (' . $date->format('d/m/Y') . ')';
+                    $groupProblems[] = $reason;
+                    if ($onDiagnostic !== null) {
+                        $onDiagnostic(self::describeUnsupportedOperation($date, $reason, $group));
                     }
                 } elseif (($credit[0] ?? null) === 'airdrops') {
                     $basisProblem = $basisProblem ?? sprintf(__('Airdrop : capital fiscal à vérifier (%s, %s)', __FILE__),
@@ -353,6 +376,14 @@ final class TaxReport
                 }
                 if ($groupProblems !== []) {
                     $problemTransactions[] = self::ledgerProblem($taxGroup, implode(' ; ', array_unique($groupProblems)));
+                    if ($ledgerReporting && $first->type === 'transfer' && $onDiagnostic !== null) {
+                        $onDiagnostic(sprintf(
+                            __('Bilan fiscal : détail transfert à vérifier — date UTC=%s ; asset=%s ; subtype=%s ; amount=%s ; fee=%s ; balance=%s ; référence anonymisée=%s.', __FILE__),
+                            gmdate('d/m/Y H:i:s', (int) $first->time), $first->asset, $first->subtype,
+                            $first->_reportedAmounts['amount'], $first->_reportedAmounts['fee'],
+                            $first->_reportedBalance, substr(hash('sha256', $first->refid), 0, 12)
+                        ));
+                    }
                 }
                 if ($marginSynthetic && (bool) ($group[0]->_marginVirtual ?? false)) {
                     $asset = $group[0]->_marginBaseAsset;
@@ -433,6 +464,7 @@ final class TaxReport
             'cryptoTransfers' => array_reverse($cryptoTransfers),
             'stakingRewards' => array_merge([], ...array_reverse($creditsByKind['stakingRewards'])),
             'airdrops' => array_merge([], ...array_reverse($creditsByKind['airdrops'])),
+            'marginSummary' => array_merge([], ...array_map('array_values', array_reverse($marginSummary, true))),
             'stakingTransfers' => $stakingTransfers,
             'delistingConversions' => $delistingConversions];
     }
@@ -495,6 +527,7 @@ final class TaxReport
     {
         $byReference = [];
         $byTime = [];
+        $byMigrationTime = [];
         $eligible = [];
         $unmatched = [];
         foreach ($ledger as $entry) {
@@ -515,6 +548,10 @@ final class TaxReport
                 $unmatched[$entry->_ledgerId] = __('Transfert non rapproché : aucune contrepartie compatible', __FILE__);
                 $key = sprintf('%.17g|%s|%s', (float) $entry->time, $asset, $amount);
                 $byTime[$key][] = $entry;
+                if ($entry->subtype === 'migration') {
+                    $key = sprintf('%.0f|%s|%s', floor((float) $entry->time), $entry->asset, $amount);
+                    $byMigrationTime[$key][] = $entry;
+                }
             }
         }
 
@@ -531,12 +568,14 @@ final class TaxReport
                 unset($unmatched[$first->_ledgerId], $unmatched[$second->_ledgerId]);
             }
         }
-        foreach ($byTime as $entries) {
-            $remaining = array_values(array_filter($entries, static function (stdClass $entry) use ($unmatched): bool {
-                return isset($unmatched[$entry->_ledgerId]);
+        $ambiguous = [];
+        foreach (array_merge(array_values($byMigrationTime), array_values($byTime)) as $entries) {
+            $remaining = array_values(array_filter($entries, static function (stdClass $entry) use ($unmatched, $ambiguous): bool {
+                return isset($unmatched[$entry->_ledgerId]) && !isset($ambiguous[$entry->_ledgerId]);
             }));
             if (count($remaining) > 2) {
                 foreach ($remaining as $entry) {
+                    $ambiguous[$entry->_ledgerId] = true;
                     $unmatched[$entry->_ledgerId] = __('Transfert non rapproché : plusieurs écritures candidates au même instant', __FILE__);
                 }
             } elseif (count($remaining) === 2) {
@@ -598,7 +637,13 @@ final class TaxReport
     private static function stakingTransferPair(stdClass $first, stdClass $second, array $eligible): ?array
     {
         $sameAssetMigration = $first->subtype === 'migration' && $second->subtype === 'migration'
-            && $first->asset === $second->asset && (float) $first->time === (float) $second->time;
+            && $first->asset === $second->asset
+            && abs((float) $first->time - (float) $second->time) <= 0.001
+            && floor((float) $first->time) === floor((float) $second->time);
+        if (!$sameAssetMigration && (float) $first->time !== (float) $second->time
+            && ($first->subtype === 'migration' || $second->subtype === 'migration')) {
+            return null;
+        }
         if (!isset($eligible[$first->_ledgerId], $eligible[$second->_ledgerId])
             || $eligible[$first->_ledgerId] !== $eligible[$second->_ledgerId]
             || $first->subtype === 'delistingconversion' || $second->subtype === 'delistingconversion'
@@ -1006,6 +1051,7 @@ final class TaxReport
             $normalized->$field = (float) $entry->$field;
         }
         $normalized->_reportedAmounts = ['amount' => $entry->amount, 'fee' => $entry->fee];
+        $normalized->_reportedBalance = $entry->balance;
         return $normalized;
     }
 

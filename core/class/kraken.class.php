@@ -960,16 +960,6 @@ class kraken extends eqLogic
             $pageNumber,
             count($ledger)
         ));
-        $marginTrades = [];
-        $tradePairAssets = [];
-        foreach ($ledger as $entry) {
-            if (is_object($entry) && (($entry->type ?? null) === 'margin'
-                || in_array($entry->subtype ?? null, ['margin', 'trademargin'], true))) {
-                $publishProgress(__('Bilan fiscal : opérations sur marge détectées ; lecture de l’historique des transactions nécessaire.', __FILE__));
-                [$marginTrades, $tradePairAssets] = self::loadMarginTradeHistory($wallet, $deadline, $publishProgress);
-                break;
-            }
-        }
         $pairs = null;
         $chartQuoteYears = [];
         $quotesChecked = 0;
@@ -1026,7 +1016,7 @@ class kraken extends eqLogic
             return $rate;
         }, static function (string $message): void {
             log::add('kraken', 'debug', $message);
-        }, $marginTrades, $tradePairAssets, $archiveValuations);
+        }, [], [], $archiveValuations, true);
         foreach ($report['years'] as &$year) {
             if (isset($chartQuoteYears[(string) $year['year']])) {
                 $year['valueSource'] = 'chart';

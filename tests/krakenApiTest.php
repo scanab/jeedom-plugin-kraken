@@ -1217,37 +1217,19 @@ namespace Jeedom\Kraken {
                         'amount' => '10', 'fee' => '0.01', 'balance' => '109.99'],
                 ]]], JSON_THROW_ON_ERROR);
             }
-            if ($url === 'https://api.kraken.com/0/private/TradesHistory') {
-                $body = json_decode($GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], true, 512, JSON_THROW_ON_ERROR);
-                expect(true, $body['trades'] && $body['ledgers'] && $body['with_cursor'],
-                    'TradesHistory demande les exécutions, leurs écritures liées et le curseur');
-                return json_encode(['error' => [], 'result' => ['trades' => [
-                    'OPEN' => ['time' => (string) ($marginNow - 1800), 'type' => 'buy', 'pair' => 'XXBTZEUR',
-                        'vol' => '0.5', 'cost' => '50', 'fee' => '0.05', 'margin' => '20',
-                        'ledgers' => ['margin-open-entry']],
-                    'CLOSE' => ['time' => (string) ($marginNow - 900), 'type' => 'sell', 'pair' => 'XXBTZEUR',
-                        'vol' => '0.5', 'cost' => '90', 'fee' => '0.09', 'margin' => '20', 'postxid' => 'OPEN',
-                        'ledgers' => ['margin-close-entry']],
-                ]]], JSON_THROW_ON_ERROR);
-            }
-            if ($url === 'https://api.kraken.com/0/public/AssetPairs') {
-                return '{"error":[],"result":{"XXBTZEUR":{"aclass_base":"currency","base":"XXBT","quote":"ZEUR","altname":"XBTEUR","wsname":"XBT/EUR"}}}';
-            }
             throw new \LogicException('URL inattendue pendant le rapprochement de marge : ' . $url);
         };
         $report = \kraken::getAnnualTaxReport('5', true);
-        expect([true, 'exempt', 89.91, 90.0, 0.09, 50.05, 39.86], [
+        expect([false, 'incomplete', 0.0, [], 10.0, 0.01, 9.99], [
             $report['marginReconciled'], $report['years'][0]['status'], $report['years'][0]['proceeds'],
-            $report['years'][0]['sales'][0]['gross'], $report['years'][0]['sales'][0]['fee'],
-            $report['years'][0]['sales'][0]['basis'], $report['years'][0]['sales'][0]['gain'],
-        ], 'Le bilan utilise les exécutions liées et non le P/L net du registre');
+            $report['years'][0]['sales'], $report['marginSummary'][0]['gross'],
+            $report['marginSummary'][0]['fees'], $report['marginSummary'][0]['net'],
+        ], 'Le bilan conserve le P/L et les frais du registre dans un relevé séparé sans inventer de cession Spot');
         expect([
             'https://api.kraken.com/0/private/Ledgers',
-            'https://api.kraken.com/0/private/TradesHistory',
-            'https://api.kraken.com/0/public/AssetPairs',
-        ], $marginRequests, 'TradesHistory et les paires ne sont lus que pour les opérations sur marge');
-        expect(true, strpos($report['years'][0]['reason'] ?? '', 'non prise en charge') === false,
-            'Une position longue complètement rapprochée ne reste pas bloquée par le registre marge');
+        ], $marginRequests, 'Le relevé de marge ne dépend plus des liens TradesHistory');
+        expect(true, strpos($report['years'][0]['reason'] ?? '', 'résultat séparé') !== false,
+            'Le traitement fiscal de la marge reste explicitement à vérifier');
 
         $taxLock = fopen($taxLockFile, 'c');
         if ($taxLock === false) {

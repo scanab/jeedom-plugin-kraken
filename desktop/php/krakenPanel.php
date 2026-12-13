@@ -298,9 +298,17 @@ $escape = static function (string $text): string {
                         <tbody data-tax-airdrops-rows></tbody>
                     </table></div>
                 </section>
+                <section data-tax-margin-summary hidden>
+                    <h4>{{Résultat des opérations sur marge}}</h4>
+                    <p class="help-block">{{Somme des écritures margin et des frais rollover, par année et devise du registre. Le résultat net inclut les frais visibles ; il ne prouve pas le rapprochement avec une position précise. Les positions longues et courtes ne sont pas transformées en achats ou cessions Spot. La composition du portefeuille repose sur les soldes du registre, sans reconstruction des positions ouvertes sur marge. Ce résultat n’est pas un montant fiscal à déclarer tel quel.}}</p>
+                    <div class="table-responsive"><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Année}}</th><th>{{Devise}}</th><th>{{Écritures}}</th><th>{{P/L brut}}</th><th>{{Frais margin}}</th><th>{{Frais rollover}}</th><th>{{Résultat net}}</th></tr></thead>
+                        <tbody data-tax-margin-summary-rows></tbody>
+                    </table></div>
+                </section>
                 <section data-tax-staking-transfers hidden>
                     <h4>{{Transferts de staking et migrations rapprochés}}</h4>
-                    <p class="help-block">{{Ces transferts internes ont été rapprochés par référence Kraken ou par correspondance unique. Sans référence commune, les écritures doivent avoir le même horodatage, sauf pour les sous-types complémentaires spottostaking et stakingfromspot, qui peuvent être séparés de deux minutes au maximum. Deux écritures de sous-type migration portant le même code d’actif ne sont rapprochées que si leur horodatage exact est identique. Le débit et le crédit portent sur la même crypto, avec une quantité identique et sans frais. Ils ne sont pas traités comme des achats, cessions ou récompenses.}}</p>
+                    <p class="help-block">{{Ces transferts internes ont été rapprochés par référence Kraken ou par correspondance unique. Sans référence commune, les écritures doivent avoir le même horodatage, sauf pour les sous-types complémentaires spottostaking et stakingfromspot, qui peuvent être séparés de deux minutes au maximum. Deux écritures de sous-type migration portant le même code d’actif peuvent être séparées d’au plus une milliseconde dans la même seconde civile. Le débit et le crédit portent sur la même crypto, avec une quantité identique et sans frais. Ils ne sont pas traités comme des achats, cessions ou récompenses.}}</p>
                     <p data-tax-staking-transfers-empty hidden>{{Aucun transfert Spot ↔ staking rapproché automatiquement.}}</p>
                     <div class="table-responsive" data-tax-staking-transfers-table hidden><table class="table table-condensed table-striped">
                         <thead><tr><th>{{Date (Paris)}}</th><th>{{Crypto}}</th><th>{{Quantité}}</th><th>{{Actif débité}}</th><th>{{Actif crédité}}</th></tr></thead>

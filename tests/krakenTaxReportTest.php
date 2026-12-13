@@ -365,11 +365,55 @@ foreach ([
         $migrated['problemTransactions'], $migrated['years'][0]['status'], $migrated['years'][0]['composition'], $migrated['years'][0]['basis'],
     ], 'Une migration du même actif est neutre même avec les jambes livrées dans l’ordre inverse');
 
+    $credit->time += 0.000006;
+    $microsecondMigration = TaxReport::summarize(array_reverse(array_merge($opening, [$credit, $debit])), $date, true, $priceMigration);
+    expect([1, [], [$asset => 5.0]], [count($microsecondMigration['stakingTransfers']),
+        $microsecondMigration['problemTransactions'], $microsecondMigration['years'][0]['composition']],
+        'Un écart de six microsecondes entre deux jambes de migration reste neutre');
+    $extraCredit = clone $credit;
+    $extraCredit->refid = 'OTHER-MIGRATION';
+    $ambiguousMigration = TaxReport::summarize(array_reverse(array_merge($opening, [$credit, $debit, $extraCredit])),
+        $date, true, $priceMigration);
+    expect([], $ambiguousMigration['stakingTransfers'], 'Une tolérance temporelle ne permet pas de choisir arbitrairement entre deux contreparties');
     $credit->time += 0.125;
     $notMatched = TaxReport::summarize(array_reverse(array_merge($opening, [$debit, $credit])), $date, true, $priceMigration);
     expect([[], 2], [$notMatched['stakingTransfers'], count($notMatched['problemTransactions'])],
         'Les fractions de seconde doivent aussi correspondre pour une migration du même actif');
 }
+
+$marginCashFlows = [
+    movement('2018-04-27T15:51:28Z', 'OPEN', 'margin', 'ZEUR', '0', '0.974', '0.026'),
+    movement('2018-04-27T19:51:55Z', 'R1', 'rollover', 'ZEUR', '0', '0.9725', '0.0015'),
+    movement('2018-04-27T23:52:18Z', 'R2', 'rollover', 'ZEUR', '0', '0.971', '0.0015'),
+    movement('2018-04-28T03:52:24Z', 'R3', 'rollover', 'ZEUR', '0', '0.9695', '0.0015'),
+    movement('2018-04-28T07:52:50Z', 'R4', 'rollover', 'ZEUR', '0', '0.968', '0.0015'),
+    movement('2018-04-28T08:45:44Z', 'CLOSE', 'margin', 'ZEUR', '0.1068', '1.0348', '0.04'),
+];
+$cashReport = TaxReport::summarize(array_reverse(array_merge([
+    movement('2018-04-27T15:00:00Z', 'FUND', 'deposit', 'ZEUR', '1', '1'),
+], $marginCashFlows)), $date, true, $price, null, [], [], true, true);
+expect([6, 0.1068, 0.066, 0.006, 0.0348], [
+    $cashReport['marginSummary'][0]['count'], $cashReport['marginSummary'][0]['gross'],
+    round($cashReport['marginSummary'][0]['fees'], 4), $cashReport['marginSummary'][0]['rollover'],
+    round($cashReport['marginSummary'][0]['net'], 4),
+], 'Le résultat marge séparé inclut les frais d’ouverture, de clôture et de rollover sans inventer d’exécution Spot');
+expect([[], [], 'incomplete', 0.0], [$cashReport['problemTransactions'], $cashReport['years'][0]['sales'],
+    $cashReport['years'][0]['status'], $cashReport['years'][0]['value']],
+    'La marge reconnue ne produit plus un rejet global mais son traitement fiscal reste à vérifier');
+$invalidRollover = movement('2022-01-01T10:00:00Z', 'INVALID-ROLLOVER', 'rollover', 'ZEUR', '1', '1', '0');
+$invalidRolloverReport = TaxReport::summarize([$invalidRollover], $date, true, $price, null, [], [], true, true);
+expect([[], 1], [$invalidRolloverReport['marginSummary'], count($invalidRolloverReport['problemTransactions'])],
+    'Un rollover dont le montant hors frais est non nul ne doit pas être accepté comme simple financement');
+
+$unknownCredit = movement('2022-02-19T02:19:22Z', 'PRIVATE-REFERENCE', 'transfer', 'SGB', '2.123456789', '2.123456789');
+$creditDiagnostics = [];
+$unknownReport = TaxReport::summarize([$unknownCredit], $date, true, static function (): float { return 1.0; },
+    static function (string $message) use (&$creditDiagnostics): void { $creditDiagnostics[] = $message; }, [], [], true, true);
+expect([[], ['SGB' => 2.123456789], 2.123456789, 'incomplete'], [$unknownReport['airdrops'],
+    $unknownReport['years'][0]['composition'], $unknownReport['years'][0]['value'], $unknownReport['years'][0]['status']],
+    'Un crédit isolé entre dans les soldes sans être assimilé à un airdrop ni acquérir un coût fiscal supposé');
+expect(true, strpos($creditDiagnostics[1], 'amount=2.123456789 ; fee=0 ; balance=2.123456789') !== false
+    && strpos($creditDiagnostics[1], 'PRIVATE-REFERENCE') === false, 'Le détail du transfert fournit des montants exacts et une référence anonymisée');
 
 $airdropOne = movement('2024-04-08T13:25:00Z', 'FLR-A', 'staking', 'FLR.S', '1.0997', '1.0997');
 $airdropOne->subtype = 'airdrop';

@@ -116,6 +116,16 @@
         marginNote.hidden = report.marginReconciled !== true
         renderCryptoCredits('staking-rewards', report.stakingRewards)
         renderCryptoCredits('airdrops', report.airdrops)
+        const marginSummary = tax.querySelector('[data-tax-margin-summary]')
+        const marginRows = tax.querySelector('[data-tax-margin-summary-rows]')
+        marginRows.replaceChildren()
+        marginSummary.hidden = !Array.isArray(report.marginSummary) || report.marginSummary.length === 0
+        if (!marginSummary.hidden) {
+          for (const margin of report.marginSummary) {
+            appendRow(marginRows, [yearLabel(margin), margin.asset, margin.count,
+              ...['gross', 'fees', 'rollover', 'net'].map(key => quantity.format(margin[key]))])
+          }
+        }
         stakingTransferRows.replaceChildren()
         stakingTransfers.hidden = !Array.isArray(report.stakingTransfers)
         if (!stakingTransfers.hidden) {
