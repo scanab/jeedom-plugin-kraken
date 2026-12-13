@@ -121,19 +121,20 @@ expect([
     ['year' => 2026, 'provisional' => true, 'asset' => 'ETH', 'count' => 1, 'amount' => '0.000000000000000001'],
 ], $stakingReport['stakingRewards'], 'La récompense Earn est comptée sous la crypto sous-jacente, sans les transferts');
 expect([
-    ['date' => '01/03/2026 12:00:01', 'year' => 2026, 'asset' => 'XETH', 'amount' => '0.5',
+    ['date' => '01/03/2026 12:00:01', 'year' => 2026, 'asset' => 'ETH', 'amount' => '0.5',
         'debitAsset' => 'XETH', 'creditAsset' => 'XETH.B'],
 ], $stakingReport['stakingTransfers'], 'Le transfert apparié est visible sans être assimilé à une cession');
 
 $unmatchedStakeDebit = clone $toStaking;
 $unmatchedStakeCredit = clone $stakedCredit;
 $unmatchedStakeCredit->refid = 'OTHER-STAKE-REF';
+$unmatchedStakeCredit->subtype = '';
 $unmatchedStakeCredit->time = $unmatchedStakeDebit->time + 0.25;
 $unmatchedStakeReport = TaxReport::summarize(
     array_merge([$stakingReward, $unmatchedStakeCredit, $unmatchedStakeDebit], $ledger), $date, true, $price
 );
 expect([[], 2], [$unmatchedStakeReport['stakingTransfers'], count($unmatchedStakeReport['problemTransactions'])],
-    'Deux écritures avec des références et des fractions de seconde différentes restent à vérifier');
+    'Sans sous-types complémentaires, deux écritures de fractions de seconde différentes restent à vérifier');
 
 $mismatchedStakeCredit = clone $stakedCredit;
 $mismatchedStakeCredit->time = $toStaking->time;
@@ -144,6 +145,63 @@ $mismatchedStakeReport = TaxReport::summarize(
 );
 expect([[], 2], [$mismatchedStakeReport['stakingTransfers'], count($mismatchedStakeReport['problemTransactions'])],
     'Des quantités différentes ne sont pas traitées comme un transfert équilibré');
+
+$legacySpotHistory = [
+    movement('2024-02-01T09:00:00Z', 'D', 'deposit', 'ZEUR', '300', '300'),
+    movement('2024-02-01T09:01:00Z', 'BUY-FLR', 'trade', 'ZEUR', '-100', '200'),
+    movement('2024-02-01T09:01:00Z', 'BUY-FLR', 'trade', 'FLR', '30', '30'),
+    movement('2024-02-01T09:02:00Z', 'BUY-ETH', 'trade', 'ZEUR', '-100', '100'),
+    movement('2024-02-01T09:02:00Z', 'BUY-ETH', 'trade', 'XETH', '1', '1'),
+    movement('2024-02-01T09:03:00Z', 'BUY-SOL', 'trade', 'ZEUR', '-100', '0'),
+    movement('2024-02-01T09:03:00Z', 'BUY-SOL', 'trade', 'SOL', '1', '1'),
+];
+$legacyStakeHistory = $legacySpotHistory;
+foreach ([
+    ['FLR', 'FLR.S', '25', '5', '25', '08', '09:20:13', '09:21:23'],
+    ['XETH', 'ETH2.S', '0.5', '0.5', '0.5', '10', '13:48:49', '13:48:46'],
+    ['XETH', 'ETH2.S', '0.0004', '0.4996', '0.5004', '26', '03:38:58', '03:38:55'],
+    ['SOL', 'SOL03.S', '0.2', '0.8', '0.2', '28', '20:25:09', '20:25:32'],
+] as [$spot, $staked, $amount, $spotBalance, $stakedBalance, $day, $debitTime, $creditTime]) {
+    $debit = movement("2024-02-{$day}T{$debitTime}Z", 'OUT-' . $day, 'transfer', $spot, '-' . $amount, $spotBalance);
+    $credit = movement("2024-02-{$day}T{$creditTime}Z", 'IN-' . $day, 'transfer', $staked, $amount, $stakedBalance);
+    $debit->subtype = 'spottostaking';
+    $credit->subtype = 'stakingfromspot';
+    array_push($legacyStakeHistory, $debit, $credit);
+}
+$legacyStakeReport = TaxReport::summarize(array_reverse($legacyStakeHistory), $date, true, $price);
+expect([[], ['FLR', 'ETH', 'ETH', 'SOL']], [$legacyStakeReport['problemTransactions'], array_column($legacyStakeReport['stakingTransfers'], 'asset')],
+    'Les quatre formes historiques se rapprochent sans refid commun, y compris quand le crédit ETH2.S précède le débit XETH');
+
+[$legacySolDebit, $legacySolCredit] = array_map(static function (stdClass $entry): stdClass {
+    return clone $entry;
+}, array_slice($legacyStakeHistory, -2));
+$legacySolCredit->time = $legacySolDebit->time + 120;
+$solSale = [
+    movement('2024-02-28T20:25:20Z', 'SALE-SOL', 'trade', 'SOL', '-0.5', '0.3'),
+    movement('2024-02-28T20:25:20Z', 'SALE-SOL', 'trade', 'ZEUR', '400', '400'),
+];
+$inFlightReport = TaxReport::summarize(array_reverse(array_merge($legacySpotHistory, [$legacySolDebit], $solSale, [$legacySolCredit])),
+    $date, true, static function (string $asset): ?float { return $asset === 'SOL' ? 800.0 : 100.0; });
+expect([[], 1, 3900.0], [$inFlightReport['problemTransactions'], count($inFlightReport['stakingTransfers']),
+    $inFlightReport['years'][2]['sales'][0]['portfolio']],
+    'Le délai maximal est inclus et une cession entre les deux écritures ne perd pas la quantité en transfert');
+
+$legacySolCredit->time += 0.25;
+$lateReport = TaxReport::summarize(array_reverse(array_merge($legacySpotHistory, [$legacySolDebit, $legacySolCredit])), $date, true, $price);
+expect([[], 2], [$lateReport['stakingTransfers'], count($lateReport['problemTransactions'])],
+    'Un crédit au-delà de deux minutes ne peut pas être rapproché sans refid commun');
+
+$otherSolCredit = clone $legacySolCredit;
+$legacySolCredit->time = $legacySolDebit->time + 20;
+$otherSolCredit->time = $legacySolDebit->time + 30;
+$otherSolCredit->refid = 'OTHER-CREDIT';
+$otherSolCredit->balance = '0.4';
+$ambiguousLegacy = TaxReport::summarize(
+    array_reverse(array_merge($legacySpotHistory, [$legacySolDebit, $legacySolCredit, $otherSolCredit])), $date, true, $price
+);
+expect([[], array_fill(0, 3, 'Transfert non rapproché : plusieurs contreparties de staking dans le délai autorisé')],
+    [$ambiguousLegacy['stakingTransfers'], array_column($ambiguousLegacy['problemTransactions'], 'reason')],
+    'Une contrepartie potentielle n’est pas retenue si elle ou l’autre écriture a plusieurs candidats');
 
 $stakeDebit = movement('2026-01-10T10:00:00Z', 'PRIVATE-DEBIT', 'transfer', 'XXBT', '-0.1250', '0.875');
 $stakeCredit = movement('2026-01-10T10:00:00Z', 'PRIVATE-CREDIT', 'transfer', 'XXBT.F', '0.125', '0.125');

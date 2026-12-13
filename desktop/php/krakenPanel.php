@@ -261,7 +261,7 @@ $escape = static function (string $text): string {
                 </section>
                 <section data-tax-staking-transfers hidden>
                     <h4>{{Transferts Spot ↔ staking rapprochés}}</h4>
-                    <p class="help-block">{{Ces transferts internes ont été rapprochés par référence Kraken ou, à défaut, par correspondance unique au même instant. Le débit et le crédit doivent porter sur la même crypto, avec une quantité identique et sans frais. Ils ne sont pas traités comme des achats, cessions ou récompenses.}}</p>
+                    <p class="help-block">{{Ces transferts internes ont été rapprochés par référence Kraken ou par correspondance unique. Sans référence commune, les écritures doivent avoir le même horodatage, sauf pour les sous-types complémentaires spottostaking et stakingfromspot, qui peuvent être séparés de deux minutes au maximum. Le débit et le crédit portent sur la même crypto, avec une quantité identique et sans frais. Ils ne sont pas traités comme des achats, cessions ou récompenses.}}</p>
                     <p data-tax-staking-transfers-empty hidden>{{Aucun transfert Spot ↔ staking rapproché automatiquement.}}</p>
                     <div class="table-responsive" data-tax-staking-transfers-table hidden><table class="table table-condensed table-striped">
                         <thead><tr><th>{{Date (Paris)}}</th><th>{{Crypto}}</th><th>{{Quantité}}</th><th>{{Actif débité}}</th><th>{{Actif crédité}}</th></tr></thead>

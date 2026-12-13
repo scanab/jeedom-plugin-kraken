@@ -12,6 +12,7 @@ require_once __DIR__ . '/krakenMarket.class.php';
 final class TaxReport
 {
     private const FIRST_TAX_YEAR = 2019;
+    private const STAKING_TRANSFER_MAX_DELAY = 120;
     private const EXCHANGE_TYPES = ['trade', 'spend', 'receive'];
     private const OTHER_FIAT = ['AED', 'ARS', 'AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'GBP', 'HKD', 'INR',
         'JPY', 'KRW', 'MXN', 'NZD', 'PLN', 'SGD', 'TRY', 'USD', 'ZAR'];
@@ -48,12 +49,15 @@ final class TaxReport
             $normalizedLedger, $marginTrades, $tradePairAssets, $cutoff, $onDiagnostic
         );
         [$stakingPairs, $unmatchedTransfers] = self::stakingTransferGroups($normalizedLedger, $coveredLedgerIds);
-        $stakingTransferIds = $stakingAliases = $stakingTransfers = [];
+        $stakingTransferIds = $delayedStakingIds = $stakingAliases = $stakingTransfers = [];
         foreach ($stakingPairs as [$debit, $credit, $asset]) {
             $stakingTransferIds[$debit->_ledgerId] = $debit->_ledgerId;
             // Apply both sides together when they share an instant, including when a sale has that timestamp.
-            $stakingTransferIds[$credit->_ledgerId] = (float) $credit->time === (float) $debit->time
-                ? $debit->_ledgerId : $credit->_ledgerId;
+            $sameTime = (float) $credit->time === (float) $debit->time;
+            $stakingTransferIds[$credit->_ledgerId] = $sameTime ? $debit->_ledgerId : $credit->_ledgerId;
+            if (!$sameTime) {
+                $delayedStakingIds[$credit->_ledgerId] = $delayedStakingIds[$debit->_ledgerId] = $debit->_ledgerId;
+            }
             $stakingAliases[$debit->asset] = $stakingAliases[$credit->asset] = $asset;
             $time = max((float) $debit->time, (float) $credit->time);
             $date = (new DateTimeImmutable('@' . (int) $time))->setTimezone($paris);
@@ -94,6 +98,7 @@ final class TaxReport
         }
 
         $balances = [];
+        $stakingInFlight = [];
         $basis = 0.0;
         $openingCosts = [];
         $openingCostProblems = [];
@@ -167,6 +172,15 @@ final class TaxReport
                 }
                 $first = $taxGroup[0];
                 if (isset($stakingTransferIds[$first->_ledgerId ?? ''])) {
+                    $pairId = $delayedStakingIds[$first->_ledgerId] ?? null;
+                    if ($pairId !== null) {
+                        // Between postings, undo the first leg for valuation only. The ledger stays unchanged.
+                        if (isset($stakingInFlight[$pairId])) {
+                            unset($stakingInFlight[$pairId]);
+                        } else {
+                            $stakingInFlight[$pairId] = [$stakingAliases[$first->asset], -$first->amount];
+                        }
+                    }
                     if ($groupProblems !== []) {
                         $problemTransactions[] = self::ledgerProblem($taxGroup, implode(' ; ', array_unique($groupProblems)));
                     }
@@ -220,7 +234,7 @@ final class TaxReport
                         $row['proceeds'] += $in->amount - $fee;
                         $row['fees'] += $fee;
                         if (!$fiscalYear) {
-                            $remaining = (self::mergeStakedBalances($after, $stakingAliases)[$asset] ?? 0.0)
+                            $remaining = (self::mergeStakedBalances($after, $stakingAliases, $stakingInFlight)[$asset] ?? 0.0)
                                 + (self::mergeStakedBalances($marginHoldings, $stakingAliases)[$asset] ?? 0.0)
                                 - (($marginSynthetic && (bool) ($out->_marginVirtual ?? false)) ? abs($out->amount) : 0.0);
                             if ($remaining <= 1e-10) {
@@ -243,10 +257,10 @@ final class TaxReport
                                 'recovered' => null, 'gain' => null];
                             if ($exclusive && $historyProblem === null && $basisProblem === null) {
                                 $valuationBalances = $balances;
-                                foreach ($marginHoldings as $asset => $amount) {
-                                    $valuationBalances[$asset] = ($valuationBalances[$asset] ?? 0.0) + $amount;
+                                foreach ($marginHoldings as $marginAsset => $amount) {
+                                    $valuationBalances[$marginAsset] = ($valuationBalances[$marginAsset] ?? 0.0) + $amount;
                                 }
-                                $value = self::portfolioValue(self::mergeStakedBalances($valuationBalances, $stakingAliases),
+                                $value = self::portfolioValue(self::mergeStakedBalances($valuationBalances, $stakingAliases, $stakingInFlight),
                                     $time, $quote, [$asset => $price]);
                                 if ($value === null || $value < $in->amount - 1e-8 || $value <= 0 || $fee > $in->amount) {
                                     $basisProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
@@ -323,6 +337,9 @@ final class TaxReport
                 foreach ($marginHoldings as $asset => $amount) {
                     $snapshots[$year][$asset] = ($snapshots[$year][$asset] ?? 0.0) + $amount;
                 }
+                if ($stakingInFlight !== []) {
+                    $snapshots[$year] = self::mergeStakedBalances($snapshots[$year], $stakingAliases, $stakingInFlight);
+                }
             } else {
                 $row['valueReason'] = $balanceProblem;
             }
@@ -385,13 +402,16 @@ final class TaxReport
         return in_array($asset, $fiat, true) || ($asset[0] === 'Z' && in_array(substr($asset, 1), $fiat, true));
     }
 
-    private static function mergeStakedBalances(array $balances, array $aliases): array
+    private static function mergeStakedBalances(array $balances, array $aliases, array $inFlight = []): array
     {
         foreach ($aliases as $alias => $asset) {
             if ($alias !== $asset && isset($balances[$alias])) {
                 $balances[$asset] = ($balances[$asset] ?? 0.0) + $balances[$alias];
                 unset($balances[$alias]);
             }
+        }
+        foreach ($inFlight as [$asset, $adjustment]) {
+            $balances[$asset] = ($balances[$asset] ?? 0.0) + $adjustment;
         }
         return $balances;
     }
@@ -429,6 +449,7 @@ final class TaxReport
                 continue;
             }
             $asset = strtoupper(Market::underlyingAsset($entry->asset));
+            $asset = $asset === 'XETH' ? 'ETH' : $asset;
             $amount = self::decimalMagnitude($entry->_reportedAmounts['amount']);
             if ($entry->aclass !== 'currency' || self::isFiatAsset($asset)) {
                 $unmatched[$entry->_ledgerId] = __('Transfert non rapproché : actif non crypto ou classe non prise en charge', __FILE__);
@@ -469,6 +490,50 @@ final class TaxReport
                 if ($pair !== null) {
                     $pairs[] = $pair;
                     unset($unmatched[$first->_ledgerId], $unmatched[$second->_ledgerId]);
+                }
+            }
+        }
+
+        $byAssetAmount = [];
+        foreach ($ledger as $entry) {
+            $id = $entry->_ledgerId;
+            if (!isset($eligible[$id], $unmatched[$id])) {
+                continue;
+            }
+            $expectedSubtype = $entry->_reportedAmounts['amount'][0] === '-' ? 'spottostaking' : 'stakingfromspot';
+            if ($entry->subtype === $expectedSubtype) {
+                [$asset, $amount] = $eligible[$id];
+                $byAssetAmount[$asset . '|' . $amount][] = $entry;
+            }
+        }
+        foreach ($byAssetAmount as $entries) {
+            usort($entries, static function (stdClass $a, stdClass $b): int { return (float) $a->time <=> (float) $b->time; });
+            $counts = $nearbyPairs = [];
+            $count = count($entries);
+            for ($i = 0; $i < $count; $i++) {
+                $first = $entries[$i];
+                for ($j = $i + 1; $j < $count; $j++) {
+                    $second = $entries[$j];
+                    if ((float) $second->time - (float) $first->time > self::STAKING_TRANSFER_MAX_DELAY) {
+                        break;
+                    }
+                    $pair = self::stakingTransferPair($first, $second, $eligible);
+                    if ($pair !== null) {
+                        foreach ([$first, $second] as $entry) {
+                            $id = $entry->_ledgerId;
+                            $counts[$id] = ($counts[$id] ?? 0) + 1;
+                            $nearbyPairs[$id] = $pair;
+                        }
+                    }
+                }
+            }
+            foreach ($counts as $id => $candidateCount) {
+                [$debit, $credit] = $nearbyPairs[$id];
+                if ($candidateCount > 1 || $counts[$debit->_ledgerId] > 1 || $counts[$credit->_ledgerId] > 1) {
+                    $unmatched[$id] = __('Transfert non rapproché : plusieurs contreparties de staking dans le délai autorisé', __FILE__);
+                } elseif (isset($unmatched[$id])) {
+                    $pairs[] = $nearbyPairs[$id];
+                    unset($unmatched[$debit->_ledgerId], $unmatched[$credit->_ledgerId]);
                 }
             }
         }
