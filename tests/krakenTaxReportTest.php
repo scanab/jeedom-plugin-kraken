@@ -91,9 +91,16 @@ $missing = TaxReport::summarize($ledger, $date, true, static function (string $a
 expect(['incomplete', 'incomplete', null, 790.0], [$missing[0]['status'], $missing[1]['status'], $missing[0]['gain'], $missing[0]['proceeds']],
     'Un cours historique manquant bloque aussi le capital des années suivantes, pas les ventes repérées');
 
-$scope = TaxReport::summarize($ledger, $date, false, $price)['years'][0];
+$scope = TaxReport::summarize($ledger, $date, false, $price, null, [], [], true)['years'][0];
 expect(['unconfirmed', null, null, 200.0], [$scope['status'], $scope['gain'], $scope['sales'][0]['basis'], $scope['value']],
     'Le suivi Kraken reste disponible sans présenter un report fiscal non vérifiable');
+expect([
+    ['XETH' => 1.0],
+    ['XETH' => 1.0, 'XXBT' => 0.8],
+    1000.0,
+    null,
+], [$scope['composition'], $scope['sales'][0]['composition'], $scope['sales'][0]['walletValue'], $scope['sales'][0]['portfolio']],
+    'La composition crypto et la valorisation avant cession restent distinctes des données fiscales non confirmées');
 
 $external = $ledger;
 array_unshift($external, movement('2026-03-01T11:00:00Z', 'F', 'deposit', 'XXBT', '2', '2'));

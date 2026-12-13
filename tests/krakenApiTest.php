@@ -96,7 +96,23 @@ namespace {
 
     class history {
         public static $removed = [];
-        public static function removes($cmdId, $startTime = null, $endTime = null) { self::$removed[] = $cmdId; }
+        public static function removes($cmdId, $startTime = null, $endTime = null) {
+            self::$removed[] = $cmdId;
+            unset(DB::$archive[$cmdId]);
+        }
+    }
+
+    class DB {
+        public static $archive = [];
+        public static function beginTransaction() {}
+        public static function commit() {}
+        public static function rollBack() {}
+        public static function Prepare($query, $params) {
+            if (strpos($query, 'REPLACE INTO historyArch ') !== 0) {
+                throw new \LogicException('Table d’historique inattendue : ' . $query);
+            }
+            self::$archive[$params['cmd_id']][$params['datetime']] = $params['value'];
+        }
     }
 
     class cron {
@@ -156,6 +172,7 @@ namespace {
         public $subType;
         public $value;
         public $eventDate;
+        private $commandCache = [];
 
         public function getId() { return $this->id; }
         public function getOrder() { return $this->order; }
@@ -172,7 +189,8 @@ namespace {
         public function getIsHistorized() { return $this->isHistorized; }
         public function setIsVisible($value) { $this->isVisible = $value; }
         public function getIsVisible() { return $this->isVisible; }
-        public function getCache($key) { return $key === 'value' ? $this->value : null; }
+        public function getCache($key) { return $key === 'value' ? $this->value : ($this->commandCache[$key] ?? null); }
+        public function setCache($values) { $this->commandCache = $values; $this->value = $values['value']; }
         public function setType($type) { $this->type = $type; }
         public function getType() { return $this->type; }
         public function setSubType($subType) { $this->subType = $subType; }
@@ -184,6 +202,10 @@ namespace {
             if ($equipment !== null) {
                 $equipment->commands[$this->logicalId] = $this;
             }
+        }
+        public function remove() {
+            history::removes($this->id);
+            unset($this->getEqLogic()->commands[$this->logicalId]);
         }
         public function __call($method, $args) {
             if (strpos($method, 'set') !== 0) {
@@ -673,43 +695,55 @@ namespace Jeedom\Kraken {
         ['info', 'numeric', 1],
     ], [
         [$taxEquipment->getCmd('action', 'recalculate_tax_report')->type, $taxEquipment->getCmd('action', 'recalculate_tax_report')->getLogicalId()],
-        [$taxEquipment->getCmd('info', 'tax_history:year_end_value')->type,
-            $taxEquipment->getCmd('info', 'tax_history:year_end_value')->getSubType(),
-            $taxEquipment->getCmd('info', 'tax_history:year_end_value')->getIsHistorized()],
+        [$taxEquipment->getCmd('info', 'tax_history:portfolio_value')->type,
+            $taxEquipment->getCmd('info', 'tax_history:portfolio_value')->getSubType(),
+            $taxEquipment->getCmd('info', 'tax_history:portfolio_value')->getIsHistorized()],
     ], 'Un équipement fiscal crée une commande de recalcul explicite et des commandes numériques historisées');
+    $valueCmd = $taxEquipment->getCmd('info', 'tax_history:portfolio_value');
+    $valueCmd->id = 801;
+    $legacy = new \krakenCmd();
+    $legacy->id = 802;
+    $legacy->setEqLogic_id(21);
+    $legacy->setLogicalId('tax_history:sale_gain');
+    $legacy->setType('info');
+    $legacy->save();
+    $quantity = new \krakenCmd();
+    $quantity->id = 803;
+    $quantity->setEqLogic_id(21);
+    $quantity->setLogicalId('tax_history:quantity:BTC');
+    $quantity->setType('info');
+    $quantity->setIsHistorized(1);
+    $quantity->save();
     $storeTaxReport = new \ReflectionMethod(\kraken::class, 'storeTaxReport');
     if (PHP_VERSION_ID < 80100) {
         $storeTaxReport->setAccessible(true);
     }
-    $storeTaxReport->invoke($taxEquipment, [
+    $savedFiscalReport = [
         'asOf' => '01/03/2026 12:00:00',
         'years' => [[
-            'year' => 2025, 'provisional' => false, 'value' => 1200.0, 'basis' => 700.0,
-            'proceeds' => 300.0, 'gain' => 25.0, 'status' => 'profit',
+            'year' => 2026, 'provisional' => true, 'value' => null, 'composition' => [], 'sales' => [],
+        ], [
+            'year' => 2025, 'provisional' => false, 'value' => 1200.0, 'composition' => ['BTC' => 1.0],
             'sales' => [[
-                'date' => '02/06/2025 14:30:00', 'portfolio' => 1100.0, 'net' => 100.0,
-                'basis' => 700.0, 'recovered' => 70.0, 'gain' => 30.0,
+                'date' => '02/06/2025 14:30:00', 'walletValue' => 1100.0, 'composition' => ['BTC' => 3.0], 'gain' => 30.0,
+            ], [
+                'date' => '02/06/2025 14:30:00', 'walletValue' => 1000.123456789, 'composition' => ['BTC' => 2.0], 'gain' => 35.0,
+            ], [
+                'date' => '03/06/2025 14:30:00', 'walletValue' => null, 'composition' => null,
             ]],
         ]],
-    ]);
+    ];
+    \DB::$archive[801] = ['2025-01-01 12:00:00' => '987'];
+    \DB::$archive[802] = ['2025-06-02 14:30:00' => '35'];
+    $storeTaxReport->invoke($taxEquipment, $savedFiscalReport);
     expect([
-        [1200.0, '2025-12-31 23:59:59'],
-        [25.0, '2025-12-31 23:59:59'],
-        [1100.0, '2025-06-02 14:30:00'],
-        [30.0, '2025-06-02 14:30:00'],
-        true,
-    ], [
-        [$taxEquipment->getCmd('info', 'tax_history:year_end_value')->value,
-            $taxEquipment->getCmd('info', 'tax_history:year_end_value')->eventDate],
-        [$taxEquipment->getCmd('info', 'tax_history:year_end_gain')->value,
-            $taxEquipment->getCmd('info', 'tax_history:year_end_gain')->eventDate],
-        [$taxEquipment->getCmd('info', 'tax_history:sale_portfolio')->value,
-            $taxEquipment->getCmd('info', 'tax_history:sale_portfolio')->eventDate],
-        [$taxEquipment->getCmd('info', 'tax_history:sale_gain')->value,
-            $taxEquipment->getCmd('info', 'tax_history:sale_gain')->eventDate],
-        is_string($taxEquipment->config['taxReportSnapshot'] ?? null),
-    ], 'Le rapport persistant enregistre les valeurs numériques à la fin de période et aux dates exactes des cessions');
-    expect(9, count(\history::$removed), 'Un recalcul remplace les historiques dédiés avant d’enregistrer les nouvelles valeurs');
+        801 => ['2025-06-02 14:30:00' => '1000.123456789', '2025-12-31 23:59:59' => '1200'],
+        803 => ['2025-06-02 14:30:00' => '2', '2025-12-31 23:59:59' => '1', '2026-03-01 12:00:00' => '0'],
+    ], \DB::$archive, 'Les valeurs et quantités exactes remplacent directement les archives, le dernier point gagne à date égale');
+    expect(null, $valueCmd->eventDate, 'Un recalcul ne génère pas d’événement de commande rétroactif');
+    expect(null, $taxEquipment->getCmd('info', 'tax_history:sale_gain'), 'Les commandes fiscales obsolètes sont retirées');
+    expect([30, 35], array_column(json_decode($taxEquipment->config['taxReportSnapshot'], true)['years'][1]['sales'], 'gain'),
+        'Les cessions simultanées et leurs gains restent distincts dans le rapport');
     $taxWalletForRead = clone $equipment;
     $taxWalletForRead->id = 22;
     $taxWalletForRead->enabled = true;

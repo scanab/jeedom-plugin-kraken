@@ -28,7 +28,8 @@ final class TaxReport
         callable $quote,
         ?callable $onDiagnostic = null,
         array $marginTrades = [],
-        array $tradePairAssets = []
+        array $tradePairAssets = [],
+        bool $archiveValuations = false
     ): array
     {
         $paris = new DateTimeZone('Europe/Paris');
@@ -274,19 +275,29 @@ final class TaxReport
                         } else {
                             $sale = ['date' => $date->format('d/m/Y H:i:s'), 'asset' => $out->asset, 'gross' => $in->amount,
                                 'fee' => $fee, 'net' => $in->amount - $fee, 'portfolio' => null, 'basis' => null,
-                                'recovered' => null, 'gain' => null];
+                                'recovered' => null, 'gain' => null, 'walletValue' => null, 'composition' => null];
                             if ($delistingInFlight !== []) {
                                 $reason = __('Cession pendant une conversion de delisting : valorisation du portefeuille à vérifier', __FILE__);
                                 $basisProblem = $basisProblem ?? $reason . ' (' . $sale['date'] . ')';
                                 $groupProblems[] = $reason;
                             }
-                            if ($exclusive && $historyProblem === null && $basisProblem === null) {
+                            $canCalculateGain = $exclusive && $historyProblem === null && $basisProblem === null;
+                            $value = null;
+                            if ($balanceProblem === null && $delistingInFlight === []) {
                                 $valuationBalances = $balances;
                                 foreach ($marginHoldings as $marginAsset => $amount) {
                                     $valuationBalances[$marginAsset] = ($valuationBalances[$marginAsset] ?? 0.0) + $amount;
                                 }
-                                $value = self::portfolioValue(self::mergeStakedBalances($valuationBalances, $stakingAliases, $stakingInFlight),
-                                    $time, $quote, [$asset => $price]);
+                                $valuationBalances = self::mergeStakedBalances($valuationBalances, $stakingAliases, $stakingInFlight);
+                                $sale['composition'] = self::portfolioComposition($valuationBalances);
+                                if ($canCalculateGain || ($archiveValuations && $historyProblem === null)) {
+                                    $value = self::portfolioValue($valuationBalances, $time, $quote, [$asset => $price]);
+                                    if ($value !== null && $value >= $in->amount - 1e-8 && $value > 0) {
+                                        $sale['walletValue'] = $value;
+                                    }
+                                }
+                            }
+                            if ($canCalculateGain) {
                                 if ($value === null || $value < $in->amount - 1e-8 || $value <= 0 || $fee > $in->amount) {
                                     $basisProblem = __('Valorisation EUR ou montant de cession indisponible ou incohérent', __FILE__) . ' (' . $sale['date'] . ')';
                                     $groupProblems[] = $basisProblem;
@@ -369,6 +380,7 @@ final class TaxReport
                 $row['valueReason'] = $balanceProblem
                     ?? __('Conversion de delisting en cours à la date de valorisation', __FILE__);
             }
+            $row['composition'] = isset($snapshots[$year]) ? self::portfolioComposition($snapshots[$year]) : null;
             $rows[$year] = $row;
             if ($rewardsByAsset !== []) {
                 ksort($rewardsByAsset, SORT_STRING);
@@ -1065,6 +1077,19 @@ final class TaxReport
             count($group),
             implode(' ; ', $details)
         );
+    }
+
+    private static function portfolioComposition(array $balances): array
+    {
+        $composition = [];
+        foreach ($balances as $asset => $balance) {
+            $asset = Market::underlyingAsset((string) $asset);
+            if ($balance > 0 && !self::isFiatAsset($asset)) {
+                $composition[$asset] = ($composition[$asset] ?? 0.0) + $balance;
+            }
+        }
+        ksort($composition, SORT_STRING);
+        return $composition;
     }
 
     private static function portfolioValue(array $balances, float $time, callable $quote, array $executionRates = [], ?array &$missing = null): ?float

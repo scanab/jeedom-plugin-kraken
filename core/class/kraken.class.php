@@ -284,10 +284,7 @@ class kraken extends eqLogic
         }
         if ($this->isTaxReport()) {
             $this->ensureCommand('recalculate_tax_report', __('Recalculer le bilan fiscal', __FILE__), 'action', 'other');
-            $this->ensureCommand('tax_report_status', __('État du dernier bilan fiscal', __FILE__), 'info', 'string');
-            foreach (self::taxReportHistoryCommands() as $logicalId => [$name]) {
-                $this->ensureCommand(self::TAX_HISTORY_PREFIX . $logicalId, $name, 'info', 'numeric', 'EUR');
-            }
+            $this->ensureCommand(self::TAX_HISTORY_PREFIX . 'portfolio_value', __('Valeur du portefeuille', __FILE__), 'info', 'numeric', 'EUR');
         }
     }
 
@@ -704,7 +701,8 @@ class kraken extends eqLogic
                     }
                 });
             };
-            $report = self::computeAnnualTaxReport(self::findSourceWallet($walletId), $job['exclusive'], $onProgress);
+            $report = self::computeAnnualTaxReport(self::findSourceWallet($walletId), $job['exclusive'], $onProgress,
+                ($job['taxReportEquipmentId'] ?? null) !== null);
             if (($job['taxReportEquipmentId'] ?? null) !== null) {
                 $equipment = self::byId($job['taxReportEquipmentId']);
                 if (!$equipment instanceof self || !$equipment->isTaxReport()
@@ -752,70 +750,98 @@ class kraken extends eqLogic
         }
     }
 
-    private static function taxReportHistoryCommands(): array
-    {
-        return [
-            'year_end_value' => [__('Valeur crypto fin de période', __FILE__)],
-            'year_end_basis' => [__('Capital fiscal fin de période', __FILE__)],
-            'year_end_proceeds' => [__('Cessions EUR annuelles', __FILE__)],
-            'year_end_gain' => [__('Gain / perte annuel', __FILE__)],
-            'sale_portfolio' => [__('Valeur du portefeuille avant cession', __FILE__)],
-            'sale_proceeds' => [__('Prix net de cession', __FILE__)],
-            'sale_basis' => [__('Capital avant cession', __FILE__)],
-            'sale_recovered' => [__('Capital récupéré à la cession', __FILE__)],
-            'sale_gain' => [__('Gain / perte de cession', __FILE__)],
-        ];
-    }
-
     private function storeTaxReport(array $report): void
     {
         $snapshot = json_encode($report, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $asOf = DateTimeImmutable::createFromFormat('!d/m/Y H:i:s', $report['asOf'], new DateTimeZone('Europe/Paris'));
-        if (!$asOf instanceof DateTimeImmutable) {
-            throw new RuntimeException(__('Date de bilan fiscal invalide : résultat non enregistré.', __FILE__));
-        }
-        foreach ($report['years'] as $year) {
+        $asOf = self::taxArchiveDate($report['asOf']);
+        $points = [];
+        $assets = [];
+        foreach (array_reverse($report['years']) as $year) {
             foreach ($year['sales'] as $sale) {
-                if (!DateTimeImmutable::createFromFormat('!d/m/Y H:i:s', $sale['date'], new DateTimeZone('Europe/Paris'))) {
-                    throw new RuntimeException(__('Date de cession invalide : historique fiscal incomplet.', __FILE__));
+                $points[self::taxArchiveDate($sale['date'])] = [$sale['walletValue'], $sale['composition']];
+                $assets += $sale['composition'] ?? [];
+            }
+            $date = $year['provisional'] ? $asOf : sprintf('%04d-12-31 23:59:59', $year['year']);
+            $points[$date] = [$year['value'], $year['composition']];
+            $assets += $year['composition'] ?? [];
+        }
+        $valueId = self::TAX_HISTORY_PREFIX . 'portfolio_value';
+        $quantityPrefix = self::TAX_HISTORY_PREFIX . 'quantity:';
+        $valueCmd = $this->ensureCommand($valueId, __('Valeur du portefeuille', __FILE__), 'info', 'numeric', 'EUR');
+        $quantities = [];
+        $obsolete = [];
+        foreach (['year_end_value', 'year_end_basis', 'year_end_proceeds', 'year_end_gain',
+            'sale_portfolio', 'sale_proceeds', 'sale_basis', 'sale_recovered', 'sale_gain'] as $metric) {
+            $cmd = $this->getCmd('info', self::TAX_HISTORY_PREFIX . $metric);
+            if ($cmd instanceof krakenCmd) {
+                $obsolete[] = $cmd;
+            }
+        }
+        $status = $this->getCmd('info', 'tax_report_status');
+        if ($status instanceof krakenCmd) {
+            $obsolete[] = $status;
+        }
+        foreach ($this->getCmd('info') as $cmd) {
+            if ($cmd instanceof krakenCmd && strpos($cmd->getLogicalId(), $quantityPrefix) === 0) {
+                $assets += [substr($cmd->getLogicalId(), strlen($quantityPrefix)) => 0.0];
+            }
+        }
+        ksort($assets, SORT_STRING);
+        foreach (array_keys($assets) as $asset) {
+            $quantities[$asset] = $this->ensureCommand($quantityPrefix . $asset, sprintf(__('Quantité %s', __FILE__), $asset),
+                'info', 'numeric', (string) $asset);
+        }
+
+        DB::beginTransaction();
+        try {
+            foreach (array_merge([$valueCmd], array_values($quantities)) as $cmd) {
+                if ($cmd->getIsHistorized() == 1) {
+                    history::removes($cmd->getId());
                 }
             }
-        }
-        $this->setConfiguration('taxReportSnapshot', $snapshot);
-        $this->save();
-        foreach (array_keys(self::taxReportHistoryCommands()) as $metric) {
-            $cmd = $this->getCmd('info', self::TAX_HISTORY_PREFIX . $metric);
-            if ($cmd instanceof krakenCmd && $cmd->getIsHistorized() == 1) {
-                history::removes($cmd->getId());
+            foreach ($points as $date => [$value, $composition]) {
+                self::recordTaxHistory($valueCmd, $value, $date);
+                if ($composition !== null) {
+                    foreach ($quantities as $asset => $cmd) {
+                        self::recordTaxHistory($cmd, $composition[$asset] ?? 0.0, $date);
+                    }
+                }
             }
+            $this->setConfiguration('taxReportSnapshot', $snapshot);
+            $this->save();
+            DB::commit();
+        } catch (Throwable $e) {
+            DB::rollBack();
+            throw $e;
         }
-        foreach ($report['years'] as $year) {
-            $time = $year['provisional'] ? $asOf : new DateTimeImmutable($year['year'] . '-12-31 23:59:59', new DateTimeZone('Europe/Paris'));
-            $this->recordTaxHistory('year_end_value', $year['value'], $time);
-            $this->recordTaxHistory('year_end_basis', $year['basis'], $time);
-            $this->recordTaxHistory('year_end_proceeds', $year['proceeds'], $time);
-            $this->recordTaxHistory('year_end_gain', $year['gain'], $time);
-            foreach ($year['sales'] as $sale) {
-                $saleTime = DateTimeImmutable::createFromFormat('!d/m/Y H:i:s', $sale['date'], new DateTimeZone('Europe/Paris'));
-                $this->recordTaxHistory('sale_portfolio', $sale['portfolio'], $saleTime);
-                $this->recordTaxHistory('sale_proceeds', $sale['net'], $saleTime);
-                $this->recordTaxHistory('sale_basis', $sale['basis'], $saleTime);
-                $this->recordTaxHistory('sale_recovered', $sale['recovered'], $saleTime);
-                $this->recordTaxHistory('sale_gain', $sale['gain'], $saleTime);
-            }
+        foreach ($obsolete as $cmd) {
+            $cmd->remove();
         }
-        $this->checkAndUpdateCmd($this->ensureCommand('tax_report_status', __('État du dernier bilan fiscal', __FILE__), 'info', 'string'),
-            $report['asOf'] . ' — ' . implode(', ', array_unique(array_column($report['years'], 'status'))));
+
+        [$value, $composition] = $points[$asOf];
+        $valueCmd->setCache(['value' => $value ?? '', 'collectDate' => $asOf, 'valueDate' => $asOf]);
+        foreach ($quantities as $asset => $cmd) {
+            $cmd->setCache(['value' => $composition === null ? '' : ($composition[$asset] ?? 0.0),
+                'collectDate' => $asOf, 'valueDate' => $asOf]);
+        }
     }
 
-    private function recordTaxHistory(string $metric, $value, DateTimeImmutable $time): void
+    private static function taxArchiveDate(string $date): string
     {
-        if (!is_numeric($value) || !is_finite((float) $value)) {
+        $time = DateTimeImmutable::createFromFormat('!d/m/Y H:i:s', $date, new DateTimeZone('Europe/Paris'));
+        if (!$time || $time->format('d/m/Y H:i:s') !== $date) {
+            throw new RuntimeException(__('Date de bilan fiscal invalide : résultat non enregistré.', __FILE__));
+        }
+        return $time->format('Y-m-d H:i:s');
+    }
+
+    private static function recordTaxHistory(krakenCmd $cmd, ?float $value, string $date): void
+    {
+        if ($value === null || $cmd->getIsHistorized() != 1) {
             return;
         }
-        $cmd = $this->ensureCommand(self::TAX_HISTORY_PREFIX . $metric, self::taxReportHistoryCommands()[$metric][0],
-            'info', 'numeric', 'EUR');
-        $cmd->event((float) $value, $time->format('Y-m-d H:i:s'));
+        DB::Prepare('REPLACE INTO historyArch (cmd_id, `datetime`, `value`) VALUES (:cmd_id, :datetime, :value)',
+            ['cmd_id' => $cmd->getId(), 'datetime' => $date, 'value' => json_encode($value, JSON_THROW_ON_ERROR)]);
     }
 
     private static function expireTaxReportJob(string $key, array $job): array
@@ -832,7 +858,7 @@ class kraken extends eqLogic
         return $job;
     }
 
-    private static function computeAnnualTaxReport(self $wallet, bool $exclusive, ?callable $onProgress = null): array
+    private static function computeAnnualTaxReport(self $wallet, bool $exclusive, ?callable $onProgress = null, bool $archiveValuations = false): array
     {
         $handle = @fopen(jeedom::getTmpFolder('kraken') . '/tax-report-' . (int) $wallet->getId() . '.lock', 'c');
         if ($handle === false) {
@@ -846,13 +872,13 @@ class kraken extends eqLogic
                 }
                 throw new RuntimeException(__('Impossible de verrouiller le bilan fiscal Kraken.', __FILE__));
             }
-            return self::calculateAnnualTaxReport($wallet, $exclusive, $onProgress);
+            return self::calculateAnnualTaxReport($wallet, $exclusive, $onProgress, $archiveValuations);
         } finally {
             fclose($handle);
         }
     }
 
-    private static function calculateAnnualTaxReport(self $wallet, bool $exclusive, ?callable $onProgress): array
+    private static function calculateAnnualTaxReport(self $wallet, bool $exclusive, ?callable $onProgress, bool $archiveValuations): array
     {
         require_once __DIR__ . '/krakenTaxReport.class.php';
 
@@ -1000,7 +1026,7 @@ class kraken extends eqLogic
             return $rate;
         }, static function (string $message): void {
             log::add('kraken', 'debug', $message);
-        }, $marginTrades, $tradePairAssets);
+        }, $marginTrades, $tradePairAssets, $archiveValuations);
         foreach ($report['years'] as &$year) {
             if (isset($chartQuoteYears[(string) $year['year']])) {
                 $year['valueSource'] = 'chart';
@@ -1226,6 +1252,10 @@ class kraken extends eqLogic
         $cmd->setUnite($unit);
         $cmd->setIsVisible(1);
         $cmd->setIsHistorized($type === 'info' && $subType === 'numeric' ? 1 : 0);
+        if ($this->isTaxReport() && strpos($logicalId, self::TAX_HISTORY_PREFIX) === 0) {
+            $cmd->setConfiguration('historyPurge', 'never');
+            $cmd->setConfiguration('historizeMode', 'none');
+        }
         $cmd->save();
         return $cmd;
     }
