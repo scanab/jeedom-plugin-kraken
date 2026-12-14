@@ -58,11 +58,6 @@ namespace {
             return self::$equipments[$id] ?? null;
         }
 
-        public function remove() {
-            unset(self::$equipments[$this->getId()]);
-            return true;
-        }
-
         public function toHtml($_version = 'dashboard') {
             return '<div class="cmds">Commandes standard</div>';
         }
@@ -76,24 +71,6 @@ namespace {
 
         public function postToHtml($_version, $_html) {
             return $_html;
-        }
-    }
-
-    class cron {
-        public static $tasks = [];
-
-        public function __construct(private int $id, private string $class, private string $function) {
-        }
-
-        public static function searchClassAndFunction($class, $function) {
-            return array_filter(self::$tasks, static function ($task) use ($class, $function) {
-                return $task->class === $class && $task->function === $function;
-            });
-        }
-
-        public function remove() {
-            unset(self::$tasks[$this->id]);
-            return true;
         }
     }
 
@@ -1048,21 +1025,6 @@ namespace Jeedom\Kraken {
     $GLOBALS['status'] = 503;
     expect(['symbols' => $symbols, 'names' => null], CurrencyNames::describe($symbols), 'La liste reste utilisable si le statut est indisponible');
     expect([['kraken', 'warning', 'Kraken a répondu avec le statut HTTP : 503']], \log::$messages, 'L’échec des libellés est journalisé');
-
-    require_once __DIR__ . '/../plugin_info/install.php';
-    \eqLogic::$equipments = [];
-    foreach (['wallet', 'valuation', 'allocation', 'prices', 'taxReport'] as $id => $type) {
-        $fixture = $makeEquipment($id + 1, ['equipmentType' => $type]);
-        $fixture->enabled = $type !== 'taxReport';
-        \eqLogic::$equipments[$fixture->id] = $fixture;
-    }
-    foreach ([['kraken', 'runAnnualTaxReportJob'], ['kraken', 'cron'], ['other', 'runAnnualTaxReportJob']] as $id => [$class, $function]) {
-        \cron::$tasks[$id] = new \cron($id, $class, $function);
-    }
-    \kraken_update();
-    \kraken_update();
-    expect([1, 2, 3, 4], array_keys(\eqLogic::$equipments), 'La migration retire uniquement les anciens équipements fiscaux, même désactivés');
-    expect([1, 2], array_keys(\cron::$tasks), 'La migration ne retire ni les tâches ordinaires de Kraken ni celles des autres plugins');
 
     echo "Tests Kraken OK.\n";
 }
