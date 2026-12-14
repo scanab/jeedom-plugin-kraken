@@ -8,8 +8,6 @@
   const select = document.getElementById('krakenQuoteCurrency')
   const status = document.getElementById('krakenQuoteStatus')
   const prices = document.getElementById('krakenPrices')
-  const taxReport = document.getElementById('krakenTaxReport')
-  const autoRefresh = document.getElementById('krakenAutoRefreshGroup')
   const priceCurrency = document.getElementById('krakenPriceCurrency')
   const priceCurrencyStatus = document.getElementById('krakenPriceCurrencyStatus')
   const priceCommandControls = document.getElementById('krakenPriceCommandControls')
@@ -42,14 +40,11 @@
   function updateEquipmentFields() {
     const isValuation = type.value === 'valuation'
     const isPriceTracker = type.value === 'prices'
-    const isTaxReport = type.value === 'taxReport'
     credentials.hidden = type.value !== 'wallet'
     valuation.hidden = !isValuation
     allocation.hidden = type.value !== 'allocation'
     sortAssetCommands.hidden = !isValuation && type.value !== 'allocation'
     prices.hidden = !isPriceTracker
-    taxReport.hidden = !isTaxReport
-    autoRefresh.hidden = isTaxReport
     priceCommandControls.hidden = !isPriceTracker
     document.getElementById('krakenAutomaticCommandHelp').hidden = isPriceTracker
   }
@@ -249,7 +244,7 @@
       type.value = 'wallet'
     }
     type.disabled = Boolean(configuration && (configuration.walletCredentials || configuration.walletId
-      || configuration.taxWalletId || configuration.valuationId || configuration.priceCurrency))
+      || configuration.valuationId || configuration.priceCurrency))
     updateEquipmentFields()
     loadQuotes(configuration && configuration.quoteCurrency)
     loadPriceCurrencies(configuration && configuration.priceCurrency)

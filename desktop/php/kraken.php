@@ -25,8 +25,6 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                 <?php
                 if ($equipment->isWallet()) {
                     $badge = ['wallet', 'wallet', __('Portefeuille Kraken', __FILE__)];
-                } elseif ($equipment->isTaxReport()) {
-                    $badge = ['tax-report', 'file-invoice-dollar', __('Bilan fiscal', __FILE__)];
                 } elseif ($equipment->isValuation()) {
                     $badge = ['valuation', 'chart-line', __('Valorisation en devise', __FILE__)];
                 } elseif ($equipment->isAllocation()) {
@@ -85,7 +83,6 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                                     <option value="valuation">{{Valorisation en devise}}</option>
                                     <option value="allocation">{{Répartition en %}}</option>
                                     <option value="prices">{{Suivi des cours}}</option>
-                                    <option value="taxReport">{{Bilan fiscal persistant}}</option>
                                 </select>
                             </div>
                         </div>
@@ -117,7 +114,7 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                                 <p class="help-block">{{Place « Dernière actualisation réussie » en dernier.}}</p>
                             </div>
                         </div>
-                        <div class="form-group" id="krakenAutoRefreshGroup">
+                        <div class="form-group">
                             <label class="col-sm-4 control-label" for="krakenAutoRefresh">{{Auto-actualisation}}</label>
                             <div class="col-sm-7">
                                 <div class="input-group">
@@ -176,32 +173,6 @@ include_file('desktop', 'kraken', 'css', 'kraken');
                                     data-busy="{{Une actualisation est en cours. Nouvelle tentative…}}"
                                     data-error="{{Impossible de charger les unités disponibles.}}"
                                     data-empty="{{Aucune unité de valorisation avec une paire directe pour ce portefeuille.}}"></p>
-                            </div>
-                        </div>
-                    </fieldset>
-                    <fieldset class="col-lg-6" id="krakenTaxReport" hidden>
-                        <legend>{{Bilan fiscal persistant}}</legend>
-                        <div class="form-group">
-                            <label class="col-sm-4 control-label" for="krakenTaxWalletSource">{{Portefeuille source}}</label>
-                            <div class="col-sm-7">
-                                <select id="krakenTaxWalletSource" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="taxWalletId">
-                                    <option value="">{{Sélectionner un portefeuille}}</option>
-                                    <?php foreach ($equipments as $equipment) { ?>
-                                        <?php if ($equipment->isWallet()) { ?>
-                                            <option value="<?= (int) $equipment->getId() ?>"><?= htmlspecialchars($equipment->getHumanName(), ENT_QUOTES, 'UTF-8') ?></option>
-                                        <?php } ?>
-                                    <?php } ?>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label class="col-sm-4 control-label">{{Périmètre fiscal}}</label>
-                            <div class="col-sm-7">
-                                <label class="checkbox-inline">
-                                    <input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="taxScopeConfirmed">
-                                    {{Confirmer que le calcul couvre tous les avoirs et opérations crypto du foyer}}
-                                </label>
-                                <p class="help-block">{{Le bilan n’est jamais recalculé automatiquement. Utilisez la commande « Recalculer le bilan fiscal » pour lancer explicitement une lecture Kraken. Le rapport complet est conservé dans cet équipement et les montants disponibles sont historisés.}}</p>
                             </div>
                         </div>
                     </fieldset>

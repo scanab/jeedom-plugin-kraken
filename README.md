@@ -15,6 +15,4 @@ Lancez `php -d auto_prepend_file=/chemin/vers/jeedom/vendor/autoload.php tests/k
 
 Les courbes du panneau sont testées sans dépendance supplémentaire avec `node --test tests/krakenPanelTest.js`.
 
-Le calcul fiscal est testé sans connexion à Kraken avec `php tests/krakenTaxReportTest.php`.
-
 Le contenu du graphique en anneau est défini dans [allocationPie.html](core/template/dashboard/allocationPie.html), commun aux tuiles Jeedom sur ordinateur et sur mobile.

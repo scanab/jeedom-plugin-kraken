@@ -58,6 +58,11 @@ namespace {
             return self::$equipments[$id] ?? null;
         }
 
+        public function remove() {
+            unset(self::$equipments[$this->getId()]);
+            return true;
+        }
+
         public function toHtml($_version = 'dashboard') {
             return '<div class="cmds">Commandes standard</div>';
         }
@@ -72,8 +77,24 @@ namespace {
         public function postToHtml($_version, $_html) {
             return $_html;
         }
+    }
 
-        public function save() {}
+    class cron {
+        public static $tasks = [];
+
+        public function __construct(private int $id, private string $class, private string $function) {
+        }
+
+        public static function searchClassAndFunction($class, $function) {
+            return array_filter(self::$tasks, static function ($task) use ($class, $function) {
+                return $task->class === $class && $task->function === $function;
+            });
+        }
+
+        public function remove() {
+            unset(self::$tasks[$this->id]);
+            return true;
+        }
     }
 
     class jeedom {
@@ -84,79 +105,6 @@ namespace {
 
     class utils {
         public static function decrypt($value) { return substr($value, 6); }
-    }
-
-    class cache {
-        public static $values = [];
-        private $key;
-        public static function set($key, $value, $lifetime = 0) { self::$values[$key] = $value; }
-        public static function byKey($key) { $cache = new self(); $cache->key = $key; return $cache; }
-        public function getValue($default = '') { return self::$values[$this->key] ?? $default; }
-    }
-
-    class history {
-        public static $removed = [];
-        public static function removes($cmdId, $startTime = null, $endTime = null) {
-            self::$removed[] = $cmdId;
-            unset(DB::$archive[$cmdId]);
-        }
-    }
-
-    class DB {
-        public static $archive = [];
-        public static function beginTransaction() {}
-        public static function commit() {}
-        public static function rollBack() {}
-        public static function Prepare($query, $params) {
-            if (strpos($query, 'REPLACE INTO historyArch ') !== 0) {
-                throw new \LogicException('Table d’historique inattendue : ' . $query);
-            }
-            self::$archive[$params['cmd_id']][$params['datetime']] = $params['value'];
-        }
-    }
-
-    class cron {
-        public static $tasks = [];
-        public static $failRun = false;
-        public $options;
-        public $removed = false;
-        public $halted = false;
-        public $failRemove = false;
-        private $class;
-        private $function;
-        private $id;
-        public function setClass($class) { $this->class = $class; }
-        public function setFunction($function) { $this->function = $function; }
-        public function setOption($options) { $this->options = $options; }
-        public function setEnable($enable) {}
-        public function setOnce($once) {}
-        public function setTimeout($timeout) {}
-        public function setSchedule($schedule) {}
-        public static function convertDateToCron($time) { return date('i H d m', $time) . ' *'; }
-        public function save() { self::$tasks[] = $this; $this->id = count(self::$tasks); }
-        public function getId() { return $this->id; }
-        public function run() {
-            $code = '$handle = fopen($argv[1], "c");'
-                . 'if ($handle === false || !flock($handle, LOCK_EX | LOCK_NB)) exit(1);'
-                . 'fclose($handle);';
-            $output = [];
-            $exitCode = 0;
-            exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg($code) . ' -- '
-                . escapeshellarg(jeedom::$tmpFolder . '/tax-job-' . $this->options['walletId'] . '.lock'), $output, $exitCode);
-            Jeedom\Kraken\expect(0, $exitCode,
-                'Le processus PHP lancé ne doit pas hériter du verrou que la tâche va reprendre');
-            if (self::$failRun) throw new \RuntimeException('Échec du lancement de la tâche Jeedom.');
-        }
-        public static function searchClassAndFunction($class, $function) {
-            return array_filter(self::$tasks, static function ($task) use ($class, $function) {
-                return !$task->removed && $task->class === $class && $task->function === $function;
-            });
-        }
-        public function remove($halt = true) {
-            if ($this->failRemove) throw new \RuntimeException('Impossible d’arrêter la tâche de test.');
-            $this->removed = true;
-            $this->halted = $halt;
-        }
     }
 
     class cmd {
@@ -171,8 +119,6 @@ namespace {
         public $type;
         public $subType;
         public $value;
-        public $eventDate;
-        private $commandCache = [];
 
         public function getId() { return $this->id; }
         public function getOrder() { return $this->order; }
@@ -189,23 +135,18 @@ namespace {
         public function getIsHistorized() { return $this->isHistorized; }
         public function setIsVisible($value) { $this->isVisible = $value; }
         public function getIsVisible() { return $this->isVisible; }
-        public function getCache($key) { return $key === 'value' ? $this->value : ($this->commandCache[$key] ?? null); }
-        public function setCache($values) { $this->commandCache = $values; $this->value = $values['value']; }
+        public function getCache($key) { return $key === 'value' ? $this->value : null; }
         public function setType($type) { $this->type = $type; }
         public function getType() { return $this->type; }
         public function setSubType($subType) { $this->subType = $subType; }
         public function getSubType() { return $this->subType; }
-        public function event($value, $datetime = null) { $this->value = $value; $this->eventDate = $datetime; }
+        public function event($value) { $this->value = $value; }
         public function save() {
             $this->preSave();
             $equipment = $this->getEqLogic();
             if ($equipment !== null) {
                 $equipment->commands[$this->logicalId] = $this;
             }
-        }
-        public function remove() {
-            history::removes($this->id);
-            unset($this->getEqLogic()->commands[$this->logicalId]);
         }
         public function __call($method, $args) {
             if (strpos($method, 'set') !== 0) {
@@ -216,13 +157,9 @@ namespace {
 
     class log {
         public static $messages = [];
-        public static $onMessage;
 
         public static function add($plugin, $level, $message) {
             self::$messages[] = [$plugin, $level, $message];
-            if (self::$onMessage !== null) {
-                (self::$onMessage)($message);
-            }
         }
     }
 }
@@ -432,84 +369,6 @@ namespace Jeedom\Kraken {
     );
     expect([], getMockBalances('{"error":[],"result":{}}'), 'Un portefeuille vide est un relevé valide');
 
-    $GLOBALS['reply'] = '{"error":["EAPI:Rate limit exceeded"]}';
-    try {
-        Api::getLedgerPage('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376596', null);
-        throw new \LogicException('Une limite d’appels du registre ne doit pas produire de page vide.');
-    } catch (\RuntimeException $e) {
-        expect(Api::RATE_LIMITED, $e->getCode(), 'La limite Kraken est distinguée pour permettre un recul puis une nouvelle tentative');
-    }
-
-    $tradeNonce = '1616492376597';
-    $tradeBody = '{"nonce":1616492376597,"type":"all","trades":true,"consolidate_taker":false,"ledgers":true,"limit":100,"with_cursor":true}';
-    $GLOBALS['reply'] = '{"error":[],"result":{"trades":{"TRADE1":{"time":"1524820000.0","type":"buy","pair":"XXBTZEUR","vol":"0.5","cost":"50","fee":"0.05","margin":"20","ledgers":["LEDGER1"]}},"cursor":{"next":"next-cursor"}}}';
-    [$marginTrades, $tradeCursor] = Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), $tradeNonce, null);
-    expect('next-cursor', $tradeCursor, 'La pagination de TradesHistory transmet son curseur opaque');
-    expect('TRADE1', array_key_first($marginTrades), 'Les identifiants de transactions sont préservés pour le rapprochement');
-    expect('https://api.kraken.com/0/private/TradesHistory', $GLOBALS['requestUrl'], 'Endpoint privé de l’historique des transactions');
-    expect($tradeBody, $GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], 'Nonce numérique et options de TradesHistory');
-    $expectedTradeSign = base64_encode(hash_hmac(
-        'sha512',
-        '/0/private/TradesHistory' . hash('sha256', $tradeNonce . $tradeBody, true),
-        'fake-secret-for-tests',
-        true
-    ));
-    expect('API-Sign: ' . $expectedTradeSign, $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER][2],
-        'Signature HMAC de TradesHistory calculée sur le corps exact');
-
-    $cursorBody = '{"nonce":1616492376598,"type":"all","trades":true,"consolidate_taker":false,"ledgers":true,"limit":100,"with_cursor":true,"cursor":"next-cursor"}';
-    $GLOBALS['reply'] = '{"error":[],"result":{"trades":{}}}';
-    Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376598', 'next-cursor');
-    expect($cursorBody, $GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], 'Le curseur est encodé comme une chaîne JSON');
-    try {
-        Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), 'not-a-nonce', null);
-        throw new \LogicException('Un nonce non numérique ne doit pas être utilisé dans un corps JSON signé.');
-    } catch (\RuntimeException $e) {
-        expect(true, strpos($e->getMessage(), 'Nonce') !== false, 'Le nonce invalide est refusé avant la requête');
-    }
-    $GLOBALS['reply'] = '{"error":["EGeneral:Permission denied"]}';
-    try {
-        Api::getMarginTradePage('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376599', null);
-        throw new \LogicException('Une permission TradesHistory manquante doit être signalée.');
-    } catch (\RuntimeException $e) {
-        expect(true, strpos($e->getMessage(), 'Query closed orders & trades') !== false,
-            'La permission supplémentaire est expliquée explicitement');
-    }
-
-    $GLOBALS['reply'] = '{"error":[],"result":{"XXBTZEUR":{"base":"XXBT","quote":"ZEUR","altname":"XBTEUR"}}}';
-    $tradeAssets = Api::getTradePairAssets();
-    expect(['base' => 'XXBT', 'quote' => 'ZEUR'], $tradeAssets['XXBTZEUR'], 'La paire Kraken fournit ses actifs sous-jacents');
-    expect($tradeAssets['XXBTZEUR'], $tradeAssets['XBTEUR'], 'Le nom alternatif de la paire est également indexé');
-    expect('https://api.kraken.com/0/public/AssetPairs', $GLOBALS['requestUrl'], 'La correspondance des paires est récupérée publiquement');
-
-    $GLOBALS['reply'] = '{"error":[],"result":{"XXBTZEUR":[["10","1",1741005600],["20","1",1741005625],["30","1",1741005640]]}}';
-    expect(20.0, Api::getEuroRateAt('XXBTZEUR', 1741005630.0), 'Seul le dernier cours antérieur à la cession est utilisé');
-    expect(false, isset($GLOBALS['requestOptions'][CURLOPT_HTTPHEADER]), 'Les cours historiques n’utilisent pas la clé privée');
-    $tradeRequest = $GLOBALS['requestUrl'];
-    expect(20.0, Api::getEuroRateAt('XXBTZEUR', 1741005630.0), 'Un cours historique déjà consulté est réutilisé');
-    expect($tradeRequest, $GLOBALS['requestUrl'], 'Un cours en cache ne déclenche aucun nouvel appel');
-    expect(null, Api::getEuroRateAt('XXBTZEUR', 1741005705.0), 'Un cours historique de plus d’une minute est écarté');
-    expect(30.0, Api::getEuroRateAt('XXBTZEUR', 1741005705.0, 900), 'La recherche élargie réutilise le dernier cours antérieur sans reprendre le cache fiscal');
-
-    $GLOBALS['status'] = 200;
-    $GLOBALS['reply'] = json_encode(['result' => ['data' => ['EOS' => [
-        'price' => ['2.298052', '2.20434'],
-        'timestamp' => [1546214400000, 1546300800000],
-    ]]]], JSON_THROW_ON_ERROR);
-    expect(2.298052, Api::getChartEuroRateAt('EOS', 1546297199.0),
-        'Le point journalier antérieur à la clôture française est utilisé, pas celui du lendemain UTC');
-    expect('https://iapi.kraken.com/api/internal/markets/all/market-charts?timeframe=all&quote_symbol=EUR&symbol=EOS',
-        $GLOBALS['requestUrl'], 'Le graphique Kraken est demandé en EUR pour tout l’historique EOS');
-    $chartHeaders = $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER];
-    expect(true, in_array('Origin: https://www.kraken.com', $chartHeaders, true)
-        && in_array('Referer: https://www.kraken.com/', $chartHeaders, true)
-        && strpos($chartHeaders[3], 'User-Agent: Mozilla/') === 0,
-        'La requête publique au graphique envoie les en-têtes de navigateur nécessaires sans cookie ni clé');
-    $chartRequest = $GLOBALS['requestUrl'];
-    expect(2.298052, Api::getChartEuroRateAt('EOS', 1546297199.0), 'Les données du graphique sont mises en cache par actif');
-    expect($chartRequest, $GLOBALS['requestUrl'], 'Une série déjà mise en cache ne déclenche pas un nouvel appel');
-    expect(null, Api::getChartEuroRateAt('EOS', 1546560000.0), 'Un point journalier vieux de plus de 48 heures est refusé');
-
     $GLOBALS['reply'] = '{"error":[],"result":{"token":"fake-websocket-token","expires":900}}';
     $walletBalances = withMockWebSocketServer(static function () {
         return Api::getWalletBalances('fake-api-key', base64_encode('fake-secret-for-tests'), '1616492376595');
@@ -561,6 +420,7 @@ namespace Jeedom\Kraken {
         // Erreur HTTP, même si le corps ressemble à un relevé valide.
         ['{"error":[],"result":{}}', 503, 0, '503'],
         ['{"error":["EAPI:Invalid key"],"result":{}}', 200, Api::INVALID_CREDENTIALS, 'refusé'],
+        ['{"error":["EAPI:Rate limit exceeded"]}', 200, Api::RATE_LIMITED, 'limite de requêtes privées'],
         ['{"error":["EGeneral:Permission denied"]}', 200, 0, 'Query Funds'],
         ['{"error":[],"result":{"BTC":"0.3","EUR":"inconnu"}}', 200, 0, 'invalide'],
         ['{"error":[]}', 200, 0, 'liste de soldes'],
@@ -683,74 +543,6 @@ namespace Jeedom\Kraken {
             }
         }
     };
-
-    $taxEquipment = clone $equipment;
-    $taxEquipment->id = 21;
-    $taxEquipment->config = ['equipmentType' => 'taxReport', 'taxWalletId' => '22'];
-    $taxEquipment->commands = [];
-    \eqLogic::$equipments[21] = $taxEquipment;
-    $taxEquipment->postSave();
-    expect([
-        ['action', 'recalculate_tax_report'],
-        ['info', 'numeric', 1],
-    ], [
-        [$taxEquipment->getCmd('action', 'recalculate_tax_report')->type, $taxEquipment->getCmd('action', 'recalculate_tax_report')->getLogicalId()],
-        [$taxEquipment->getCmd('info', 'tax_history:portfolio_value')->type,
-            $taxEquipment->getCmd('info', 'tax_history:portfolio_value')->getSubType(),
-            $taxEquipment->getCmd('info', 'tax_history:portfolio_value')->getIsHistorized()],
-    ], 'Un équipement fiscal crée une commande de recalcul explicite et des commandes numériques historisées');
-    $valueCmd = $taxEquipment->getCmd('info', 'tax_history:portfolio_value');
-    $valueCmd->id = 801;
-    $legacy = new \krakenCmd();
-    $legacy->id = 802;
-    $legacy->setEqLogic_id(21);
-    $legacy->setLogicalId('tax_history:sale_gain');
-    $legacy->setType('info');
-    $legacy->save();
-    $quantity = new \krakenCmd();
-    $quantity->id = 803;
-    $quantity->setEqLogic_id(21);
-    $quantity->setLogicalId('tax_history:quantity:BTC');
-    $quantity->setType('info');
-    $quantity->setIsHistorized(1);
-    $quantity->save();
-    $storeTaxReport = new \ReflectionMethod(\kraken::class, 'storeTaxReport');
-    if (PHP_VERSION_ID < 80100) {
-        $storeTaxReport->setAccessible(true);
-    }
-    $savedFiscalReport = [
-        'asOf' => '01/03/2026 12:00:00',
-        'years' => [[
-            'year' => 2026, 'provisional' => true, 'value' => null, 'composition' => [], 'sales' => [],
-        ], [
-            'year' => 2025, 'provisional' => false, 'value' => 1200.0, 'composition' => ['BTC' => 1.0],
-            'sales' => [[
-                'date' => '02/06/2025 14:30:00', 'walletValue' => 1100.0, 'composition' => ['BTC' => 3.0], 'gain' => 30.0,
-            ], [
-                'date' => '02/06/2025 14:30:00', 'walletValue' => 1000.123456789, 'composition' => ['BTC' => 2.0], 'gain' => 35.0,
-            ], [
-                'date' => '03/06/2025 14:30:00', 'walletValue' => null, 'composition' => null,
-            ]],
-        ]],
-    ];
-    \DB::$archive[801] = ['2025-01-01 12:00:00' => '987'];
-    \DB::$archive[802] = ['2025-06-02 14:30:00' => '35'];
-    $storeTaxReport->invoke($taxEquipment, $savedFiscalReport);
-    expect([
-        801 => ['2025-06-02 14:30:00' => '1000.123456789', '2025-12-31 23:59:59' => '1200'],
-        803 => ['2025-06-02 14:30:00' => '2', '2025-12-31 23:59:59' => '1', '2026-03-01 12:00:00' => '0'],
-    ], \DB::$archive, 'Les valeurs et quantités exactes remplacent directement les archives, le dernier point gagne à date égale');
-    expect(null, $valueCmd->eventDate, 'Un recalcul ne génère pas d’événement de commande rétroactif');
-    expect(null, $taxEquipment->getCmd('info', 'tax_history:sale_gain'), 'Les commandes fiscales obsolètes sont retirées');
-    expect([30, 35], array_column(json_decode($taxEquipment->config['taxReportSnapshot'], true)['years'][1]['sales'], 'gain'),
-        'Les cessions simultanées et leurs gains restent distincts dans le rapport');
-    $taxWalletForRead = clone $equipment;
-    $taxWalletForRead->id = 22;
-    $taxWalletForRead->enabled = true;
-    $taxWalletForRead->config = ['walletCredentials' => 'crypt:readable-wallet'];
-    \eqLogic::$equipments = [21 => $taxEquipment, 22 => $taxWalletForRead];
-    expect('01/03/2026 12:00:00', \kraken::getSavedTaxReport(21)['asOf'],
-        'Le panneau peut lire le rapport stocké sans relancer le calcul lorsque les équipements sont accessibles');
 
     $equipment->config = ['walletCredentials' => 'crypt:fake-credentials'];
     $equipment->postAjax();
@@ -1061,6 +853,7 @@ namespace Jeedom\Kraken {
     $valuationB = $makeEquipment(4, $valuationConfig);
     $wallet = $makeEquipment(5, $credentials);
     $allocation = $makeEquipment(6, ['equipmentType' => 'allocation', 'valuationId' => '3']);
+
     \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet, 6 => $allocation];
     $requests = [];
     $GLOBALS['reply'] = static function ($url) use (&$requests) {
@@ -1131,304 +924,9 @@ namespace Jeedom\Kraken {
         expect([['kraken', 'error', 'Kraken Test : Impossible de lire le dernier nonce Kraken.']],
             \log::$messages, 'Un vrai problème de nonce reste journalisé');
         \eqLogic::$equipments = [2 => $source, 3 => $valuationA, 4 => $valuationB, 5 => $wallet, 6 => $allocation];
-
-        expect(1, file_put_contents($nonceFile, '0'), 'Réinitialisation du nonce de test');
-        \log::$messages = [];
-        $pageRequests = [];
-        $GLOBALS['reply'] = static function ($url) use (&$pageRequests): string {
-            expect('https://api.kraken.com/0/private/Ledgers', $url, 'Bilan lu dans le registre privé');
-            $body = json_decode($GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], true, 512, JSON_THROW_ON_ERROR);
-            expect(true, $body['with_cursor'], 'Pagination au curseur demandée');
-            $pageRequests[] = $body;
-            $second = isset($body['cursor']);
-            $ledger = [$second ? 'first' : 'last' => [
-                'refid' => $second ? 'A' : 'B', 'time' => time() - ($second ? 3600 : 1800),
-                'type' => 'deposit', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
-                'amount' => $second ? '40' : '60', 'fee' => '0', 'balance' => $second ? '40' : '100',
-            ]];
-            return json_encode(['error' => [], 'result' => [
-                'ledger' => $ledger, 'count' => null, 'cursor' => $second ? new \stdClass() : ['next' => 'next+page='],
-            ]], JSON_THROW_ON_ERROR);
-        };
-        $taxLockFile = \jeedom::$tmpFolder . '/tax-report-5.lock';
-        $taxLock = fopen($taxLockFile, 'c');
-        if ($taxLock === false) {
-            throw new \RuntimeException('Impossible d’ouvrir le verrou de concurrence du bilan.');
-        }
-        try {
-            expect(true, flock($taxLock, LOCK_EX | LOCK_NB), 'Un bilan concurrent détient son propre verrou');
-            try {
-                \kraken::getAnnualTaxReport('5', true);
-                throw new \LogicException('Un second bilan du même portefeuille doit être refusé.');
-            } catch (\RuntimeException $e) {
-                expect(true, strpos($e->getMessage(), 'Un bilan fiscal est déjà en cours') === 0,
-                    'La nouvelle demande ne redémarre pas le calcul');
-            }
-            expect([], $pageRequests, 'Aucun appel Kraken pour la demande concurrente');
-        } finally {
-            fclose($taxLock);
-        }
-        \log::$messages = [];
-        $lock = fopen($nonceFile, 'c+');
-        if ($lock === false) {
-            throw new \RuntimeException('Impossible d’ouvrir le verrou de test du bilan fiscal.');
-        }
-        try {
-            expect(true, flock($lock, LOCK_EX | LOCK_NB), 'Une autre actualisation détient le verrou au démarrage du bilan');
-            \log::$onMessage = static function (string $message) use ($lock): void {
-                if (strpos($message, 'Bilan fiscal : actualisation Kraken en cours') === 0) {
-                    flock($lock, LOCK_UN);
-                }
-            };
-            $report = \kraken::getAnnualTaxReport('5', true);
-        } finally {
-            \log::$onMessage = null;
-            fclose($lock);
-        }
-        expect(100.0, array_sum(array_column($report['years'], 'deposits')), 'Les deux pages du registre alimentent le bilan');
-        expect('next+page=', $pageRequests[1]['cursor'], 'Le curseur Kraken est transmis intact');
-        expect(true, $pageRequests[1]['nonce'] > $pageRequests[0]['nonce'], 'Un nouveau nonce est signé à chaque page');
-        $debugMessages = array_column(\log::$messages, 2);
-        expect(['debug'], array_values(array_unique(array_column(\log::$messages, 1))), 'Le suivi du bilan reste au niveau Debug');
-        expect([
-            'Bilan fiscal : actualisation Kraken en cours, nouvelle tentative de la page 1 dans 1 s.',
-            'Bilan fiscal : page 1 lue, écritures cumulées : 1.',
-            'Bilan fiscal : page 2 lue, écritures cumulées : 2.',
-            'Bilan fiscal : registre complet (pages lues : 2, écritures : 2). Début du calcul annuel et des valorisations.',
-        ], array_slice($debugMessages, 1, 4), 'Le bilan signale l’attente, reprend et journalise les pages puis le total du registre complet');
-        expect(true, strpos($debugMessages[count($debugMessages) - 1], 'Bilan fiscal : calcul terminé') === 0,
-            'La fin du bilan est signalée après le calcul');
-
-        \log::$messages = [];
-        $marginRequests = [];
-        $marginNow = time();
-        $GLOBALS['reply'] = static function (string $url) use (&$marginRequests, $marginNow): string {
-            $marginRequests[] = $url;
-            if ($url === 'https://api.kraken.com/0/private/Ledgers') {
-                return json_encode(['error' => [], 'result' => ['ledger' => [
-                    'deposit-entry' => ['refid' => 'D', 'time' => $marginNow - 3600,
-                        'type' => 'deposit', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
-                        'amount' => '100', 'fee' => '0', 'balance' => '100'],
-                    'margin-open-entry' => ['refid' => 'M-OPEN', 'time' => $marginNow - 1800,
-                        'type' => 'margin', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
-                        'amount' => '0', 'fee' => '0', 'balance' => '100'],
-                    'margin-close-entry' => ['refid' => 'M-CLOSE', 'time' => $marginNow - 900,
-                        'type' => 'margin', 'subtype' => '', 'aclass' => 'currency', 'asset' => 'ZEUR',
-                        'amount' => '10', 'fee' => '0.01', 'balance' => '109.99'],
-                ]]], JSON_THROW_ON_ERROR);
-            }
-            throw new \LogicException('URL inattendue pendant le rapprochement de marge : ' . $url);
-        };
-        $report = \kraken::getAnnualTaxReport('5', true);
-        expect([false, 'incomplete', 0.0, [], 10.0, 0.01, 9.99], [
-            $report['marginReconciled'], $report['years'][0]['status'], $report['years'][0]['proceeds'],
-            $report['years'][0]['sales'], $report['marginSummary'][0]['gross'],
-            $report['marginSummary'][0]['fees'], $report['marginSummary'][0]['net'],
-        ], 'Le bilan conserve le P/L et les frais du registre dans un relevé séparé sans inventer de cession Spot');
-        expect([
-            'https://api.kraken.com/0/private/Ledgers',
-        ], $marginRequests, 'Le relevé de marge ne dépend plus des liens TradesHistory');
-        expect(true, strpos($report['years'][0]['reason'] ?? '', 'résultat séparé') !== false,
-            'Le traitement fiscal de la marge reste explicitement à vérifier');
-
-        $taxLock = fopen($taxLockFile, 'c');
-        if ($taxLock === false) {
-            throw new \RuntimeException('Impossible de relire le verrou de concurrence du bilan.');
-        }
-        try {
-            expect(true, flock($taxLock, LOCK_EX | LOCK_NB), 'Le bilan terminé libère son verrou');
-            flock($taxLock, LOCK_UN);
-            $GLOBALS['reply'] = '{"error":["EGeneral:Permission denied"]}';
-            try {
-                \kraken::getAnnualTaxReport('5', true);
-                throw new \LogicException('Le refus Kraken doit rester visible.');
-            } catch (\RuntimeException $e) {
-                expect(true, strpos($e->getMessage(), 'Query ledger entries') !== false,
-                    'Les erreurs du calcul ne sont pas masquées par le verrou');
-            }
-            expect(true, flock($taxLock, LOCK_EX | LOCK_NB), 'Un bilan en erreur libère aussi son verrou');
-        } finally {
-            fclose($taxLock);
-        }
-        $jobRequests = [];
-        $now = new \DateTimeImmutable('now', new \DateTimeZone('Europe/Paris'));
-        $purchaseTime = $now->setDate((int) $now->format('Y'), 1, 1)->setTime(0, 0)->getTimestamp();
-        $valuationTime = $now->getTimestamp();
-        expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'La consultation initiale sans bilan ne lance aucune tâche');
-        $GLOBALS['reply'] = static function ($url) use (&$jobRequests, $purchaseTime, $valuationTime): string {
-            $jobRequests[] = $url;
-            $job = \kraken::getAnnualTaxReportJob('5', '', true);
-            if ($url === 'https://api.kraken.com/0/private/Ledgers') {
-                $body = json_decode($GLOBALS['requestOptions'][CURLOPT_POSTFIELDS], true, 512, JSON_THROW_ON_ERROR);
-                $entry = static function (string $refid, int $time, string $type, string $asset, string $amount, string $balance): array {
-                    return compact('refid', 'time', 'type', 'asset', 'amount', 'balance') + ['aclass' => 'currency', 'subtype' => '', 'fee' => '0'];
-                };
-                if (!isset($body['cursor'])) {
-                    $joined = \kraken::startAnnualTaxReportJob('5', true);
-                    expect('running', $joined['status'], 'Une nouvelle demande rejoint le travail lancé, même pendant un appel Kraken');
-                    expect('Bilan fiscal : début de la lecture du registre Kraken.', $joined['progress'] ?? null, 'La lecture du registre est annoncée avant la première page');
-                    $ledger = [
-                        'receive' => $entry('A', $purchaseTime, 'receive', 'ETH2.S', '1', '1'),
-                        'spend' => $entry('A', $purchaseTime, 'spend', 'ZEUR', '-100', '0'),
-                    ];
-                    $cursor = ['next' => 'next+page='];
-                } else {
-                    expect('Bilan fiscal : page 1 lue, écritures cumulées : 2.', $job['progress'] ?? null, 'La dernière page lue est consultable sans identifiant de suivi');
-                    expect(false, array_key_exists('progress', \kraken::getAnnualTaxReportJob('5', '', false)),
-                        'Le détail de progression n’est pas renvoyé pour un autre périmètre');
-                    $ledger = ['deposit' => $entry('D', $purchaseTime - 1, 'deposit', 'ZEUR', '100', '100')];
-                    $cursor = new \stdClass();
-                }
-                return json_encode(['error' => [], 'result' => ['ledger' => $ledger, 'cursor' => $cursor, 'count' => null]], JSON_THROW_ON_ERROR);
-            }
-            if ($url === 'https://api.kraken.com/0/public/AssetPairs') {
-                expect('Bilan fiscal : registre complet (pages lues : 2, écritures : 3). Début du calcul annuel et des valorisations.',
-                    \kraken::getAnnualTaxReportJob('5', $job['jobId'], true)['progress'] ?? null, 'Le calcul des valorisations est annoncé avec le total des pages');
-                return '{"error":[],"result":{"XETHZEUR":{"aclass_base":"currency","base":"XETH","quote":"ZEUR","wsname":"ETH/EUR"}}}';
-            }
-            if (strpos($url, 'https://api.kraken.com/0/public/Trades?') === 0) {
-                parse_str(parse_url($url, PHP_URL_QUERY), $query);
-                expect('XETHZEUR', $query['pair'], 'Un solde ETH2.S est valorisé sur le marché de l’ETH');
-                return '{"error":[],"result":{"XETHZEUR":[]}}';
-            }
-            expect(true, strpos($url, 'https://iapi.kraken.com/api/internal/markets/all/market-charts?') === 0,
-                'Le graphique historique est le dernier recours après les transactions publiques');
-            parse_str(parse_url($url, PHP_URL_QUERY), $query);
-            expect(['timeframe' => 'all', 'quote_symbol' => 'EUR', 'symbol' => 'ETH'], $query,
-                'Le cours de l’actif staké utilise le graphique EUR du sous-jacent reconnu');
-            expect(true, in_array('Origin: https://www.kraken.com', $GLOBALS['requestOptions'][CURLOPT_HTTPHEADER], true),
-                'Le graphique est appelé avec l’origine du site Kraken, sans clé API');
-            $chartTime = (int) floor($valuationTime / 86400) * 86400000;
-            return json_encode(['result' => ['data' => ['ETH' => [
-                'price' => ['125'],
-                'timestamp' => [$chartTime],
-            ]]]], JSON_THROW_ON_ERROR);
-        };
-        $queued = \kraken::startAnnualTaxReportJob('5', true);
-        expect('pending', $queued['status'], 'Le lancement HTTP retourne avant de lire le registre');
-        expect([], $jobRequests, 'Aucun appel Kraken dans la requête HTTP de lancement');
-        expect($queued['jobId'], \kraken::startAnnualTaxReportJob('5', true)['jobId'], 'Les doubles demandes partagent le même identifiant');
-        expect(1, count(\cron::$tasks), 'Une seule tâche Jeedom est créée pour les demandes concurrentes');
-        expect([
-            'jobId' => $queued['jobId'], 'exclusive' => true, 'status' => 'pending', 'taxReportEquipmentId' => null,
-        ], \kraken::getAnnualTaxReportJob('5', '', false), 'La consultation initiale signale le travail sans exposer de montants ni confirmer le périmètre');
-        try {
-            \kraken::startAnnualTaxReportJob('5', false);
-            throw new \LogicException('Un autre périmètre ne doit pas réutiliser les montants fiscaux confirmés.');
-        } catch (\RuntimeException $e) {
-            expect(true, strpos($e->getMessage(), 'une autre confirmation') !== false, 'Le périmètre fiscal de la tâche reste immuable');
-        }
-        $lastProgress = null;
-        \log::$onMessage = static function (string $message) use ($queued, &$lastProgress): void {
-            if (strpos($message, 'Bilan fiscal : calcul terminé') === 0) {
-                $lastProgress = \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true)['progress'] ?? null;
-            }
-        };
-        try {
-            \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
-        } finally {
-            \log::$onMessage = null;
-        }
-        expect('Bilan fiscal : cours vérifiés : 1 — actif : ETH, année : ' . $now->format('Y') . ' ; sans cours : 0.', $lastProgress,
-            'Le suivi exact contient le nombre de cours vérifiés, l’actif, l’année et les cours manquants');
-        $finished = \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true);
-        expect('done', $finished['status'], 'Le panneau récupère le résultat du travail en arrière-plan : ' . ($finished['error'] ?? ''));
-        expect(100.0, array_sum(array_column($finished['report']['years'], 'deposits')), 'Le résultat conservé contient le bilan calculé');
-        expect(125.0, $finished['report']['years'][0]['value'], 'La fenêtre élargie permet une estimation indicative sans cours dans la dernière minute');
-        expect('chart', $finished['report']['years'][0]['valueSource'], 'Le rapport identifie la valeur provenant du graphique quotidien');
-        expect($finished, \kraken::getAnnualTaxReportJob('5', $queued['jobId'], true), 'Une lecture répétée du résultat ne déclenche aucun calcul');
-        expect(null, \kraken::getAnnualTaxReportJob('5', '', false), 'Un bilan terminé n’est pas confondu avec un travail en cours au chargement');
-        \kraken::runAnnualTaxReportJob(\cron::$tasks[0]->options);
-        expect(8, count($jobRequests), 'Les consultations de progression et un lancement répété ne font aucun appel Kraken supplémentaire');
-        try {
-            \kraken::getAnnualTaxReportJob('5', $queued['jobId'], false);
-            throw new \LogicException('Le suivi ne doit pas exposer un résultat avec un autre périmètre.');
-        } catch (\RuntimeException $e) {
-            expect(410, $e->getCode(), 'La consultation vérifie aussi la confirmation du périmètre');
-        }
-        $GLOBALS['reply'] = '{"error":[],"result":{"ledger":{},"cursor":{},"count":null}}';
-        $unconfirmed = \kraken::startAnnualTaxReportJob('5', false);
-        $wallet->canRead = false;
-        \kraken::runAnnualTaxReportJob(\cron::$tasks[1]->options);
-        try {
-            \kraken::getAnnualTaxReportJob('5', $unconfirmed['jobId'], false);
-            throw new \LogicException('Un utilisateur sans droit ne doit pas récupérer le bilan en cache.');
-        } catch (\RuntimeException $e) {
-            expect(401, $e->getCode(), 'Le droit de lecture est revérifié à chaque consultation');
-        } finally {
-            $wallet->canRead = true;
-        }
-        expect('done', \kraken::getAnnualTaxReportJob('5', $unconfirmed['jobId'], false)['status'],
-            'La tâche Jeedom fonctionne sans session utilisateur dans le processus CLI');
-        $failed = \kraken::startAnnualTaxReportJob('5', true);
-        $GLOBALS['reply'] = '{"error":["EGeneral:Permission denied"]}';
-        \kraken::runAnnualTaxReportJob(\cron::$tasks[2]->options);
-        $failure = \kraken::getAnnualTaxReportJob('5', $failed['jobId'], true);
-        expect('error', $failure['status'], 'Le worker conserve les erreurs pour le panneau');
-        expect(true, strpos($failure['error'], 'Query ledger entries') !== false, 'Le motif réel reste affichable');
-        $stalled = \kraken::startAnnualTaxReportJob('5', true);
-        \cache::$values['kraken::taxReportJob::5']['startedAt'] -= 121;
-        expect('error', \kraken::getAnnualTaxReportJob('5', $stalled['jobId'], true)['status'],
-            'Une tâche qui ne démarre pas termine le suivi avec une erreur explicite');
-        \cron::$failRun = true;
-        try {
-            \kraken::startAnnualTaxReportJob('5', true);
-            throw new \LogicException('Un échec de lancement ne doit pas laisser un état en cours.');
-        } catch (\RuntimeException $e) {
-            expect('Échec du lancement de la tâche Jeedom.', $e->getMessage(), 'L’échec du lancement est transmis au panneau');
-            expect('error', \cache::$values['kraken::taxReportJob::5']['status'], 'La tâche non lancée ne reste pas en attente');
-        } finally {
-            \cron::$failRun = false;
-        }
-        require_once __DIR__ . '/../plugin_info/install.php';
-        $otherPluginTask = new \cron();
-        $otherPluginTask->setClass('otherPlugin');
-        $otherPluginTask->setFunction('runAnnualTaxReportJob');
-        $otherPluginTask->save();
-        $otherKrakenTask = new \cron();
-        $otherKrakenTask->setClass('kraken');
-        $otherKrakenTask->setFunction('otherFunction');
-        $otherKrakenTask->save();
-        \cache::$values['kraken::taxReportJob::2'] = $finished;
-        foreach (['kraken_install', 'kraken_update', 'kraken_remove'] as $hook) {
-            $interrupted = \kraken::startAnnualTaxReportJob('5', true);
-            $task = \cron::$tasks[count(\cron::$tasks) - 1];
-            if ($hook === 'kraken_update') {
-                \cache::$values['kraken::taxReportJob::5']['status'] = 'running';
-            }
-            $hook();
-            expect(true, $task->removed && $task->halted, 'Le hook ' . $hook . ' arrête la tâche avant de la supprimer');
-            expect('error', \kraken::getAnnualTaxReportJob('5', $interrupted['jobId'], true)['status'],
-                'Le suivi ne reste pas bloqué après ' . $hook);
-            expect(false, $otherPluginTask->removed || $otherKrakenTask->removed, 'Le nettoyage reste limité aux tâches fiscales Kraken');
-            expect($finished, \cache::$values['kraken::taxReportJob::2'], 'Un bilan terminé reste récupérable après le nettoyage');
-            $hook();
-        }
-        \kraken::startAnnualTaxReportJob('5', true);
-        $task = \cron::$tasks[count(\cron::$tasks) - 1];
-        $task->failRemove = true;
-        try {
-            \kraken_update();
-            throw new \LogicException('Une tâche impossible à arrêter doit faire échouer le nettoyage.');
-        } catch (\RuntimeException $e) {
-            expect('Impossible d’arrêter la tâche de test.', $e->getMessage(), 'Le hook ne masque pas un arrêt en échec');
-            expect('pending', \cache::$values['kraken::taxReportJob::5']['status'], 'Un arrêt en échec ne prétend pas avoir nettoyé le suivi');
-        } finally {
-            $task->failRemove = false;
-            \kraken_update();
-        }
     } finally {
         if (is_file($nonceFile)) {
             unlink($nonceFile);
-        }
-        if (isset($taxLockFile) && is_file($taxLockFile)) {
-            unlink($taxLockFile);
-        }
-        if (is_file(\jeedom::$tmpFolder . '/tax-job-5.lock')) {
-            unlink(\jeedom::$tmpFolder . '/tax-job-5.lock');
-        }
-        if (is_file(\jeedom::$tmpFolder . '/tax-job-2.lock')) {
-            unlink(\jeedom::$tmpFolder . '/tax-job-2.lock');
         }
         rmdir(\jeedom::$tmpFolder);
     }
@@ -1481,13 +979,6 @@ namespace Jeedom\Kraken {
     $allocation->getCmd('info', 'allocation:SOL')->setIsHistorized(0);
     $valuationB->canRead = false;
     $panel = $renderPanel(['valuation' => '3']);
-    expect(true, strpos($panel, 'href="#krakenPanelTax"') !== false
-        && strpos($panel, 'nav-primary kraken-panel-tabs') !== false
-        && strpos($panel, 'fas fa-chart-line') !== false
-        && strpos($panel, 'far fa-file-alt') !== false
-        && strpos($panel, 'data-tax-form') !== false
-        && strpos($panel, 'www.impots.gouv.fr/formulaire/2086/') !== false,
-        'Le panneau propose un onglet fiscal avec la notice officielle');
     $coreUi = strpos($panel, 'file=desktop/common/js/ui.js');
     $panelJs = strpos($panel, 'file=plugins/kraken/desktop/js/krakenPanel.js');
     expect(true, $coreUi !== false && $panelJs !== false && $coreUi < $panelJs,
@@ -1525,12 +1016,6 @@ namespace Jeedom\Kraken {
     expect(true, strpos($renderPanel(), 'Le portefeuille source est indisponible.') !== false,
         'La lecture de la valorisation ne donne pas accès aux soldes du portefeuille source');
     expect(2, count($requests), 'Consulter le panneau ne lance aucun appel à Kraken');
-    try {
-        \kraken::getAnnualTaxReport('5', true);
-        throw new \LogicException('Un portefeuille sans droit de lecture ne doit pas exposer son registre.');
-    } catch (\RuntimeException $e) {
-        expect(401, $e->getCode(), 'Les droits de lecture s’appliquent aussi au bilan fiscal');
-    }
 
     $symbols = ['BTC', 'ETH', 'NEW-ASSET', 'USD'];
     $GLOBALS['status'] = 200;
@@ -1563,6 +1048,21 @@ namespace Jeedom\Kraken {
     $GLOBALS['status'] = 503;
     expect(['symbols' => $symbols, 'names' => null], CurrencyNames::describe($symbols), 'La liste reste utilisable si le statut est indisponible');
     expect([['kraken', 'warning', 'Kraken a répondu avec le statut HTTP : 503']], \log::$messages, 'L’échec des libellés est journalisé');
+
+    require_once __DIR__ . '/../plugin_info/install.php';
+    \eqLogic::$equipments = [];
+    foreach (['wallet', 'valuation', 'allocation', 'prices', 'taxReport'] as $id => $type) {
+        $fixture = $makeEquipment($id + 1, ['equipmentType' => $type]);
+        $fixture->enabled = $type !== 'taxReport';
+        \eqLogic::$equipments[$fixture->id] = $fixture;
+    }
+    foreach ([['kraken', 'runAnnualTaxReportJob'], ['kraken', 'cron'], ['other', 'runAnnualTaxReportJob']] as $id => [$class, $function]) {
+        \cron::$tasks[$id] = new \cron($id, $class, $function);
+    }
+    \kraken_update();
+    \kraken_update();
+    expect([1, 2, 3, 4], array_keys(\eqLogic::$equipments), 'La migration retire uniquement les anciens équipements fiscaux, même désactivés');
+    expect([1, 2], array_keys(\cron::$tasks), 'La migration ne retire ni les tâches ordinaires de Kraken ni celles des autres plugins');
 
     echo "Tests Kraken OK.\n";
 }

@@ -40,15 +40,3 @@
 .eqLogicThumbnailContainer .kraken-equipment-card-prices .kraken-equipment-type-badge {
   background-color: #9b4d17;
 }
-
-.eqLogicThumbnailContainer .kraken-equipment-card-tax-report .kraken-equipment-type-badge {
-  background-color: #6f42c1;
-}
-
-#krakenPanel > .kraken-panel-tabs {
-  margin-bottom: 12px;
-}
-
-#krakenPanel > .kraken-panel-tabs + .tab-content {
-  margin-top: 0;
-}
