@@ -155,6 +155,8 @@ function renderTax(storage = new Map(), savedEquipmentFixture = null) {
     '[data-tax-delisting-rows]': rows(),
     '[data-tax-delisting-empty]': { hidden: true },
     '[data-tax-delisting-table]': { hidden: true },
+    '[data-tax-fiscal-review]': { hidden: true },
+    '[data-tax-fiscal-review-rows]': rows(),
     '[data-tax-portfolio]': rows(),
     '[data-tax-crypto-transfers]': { hidden: true, dataset: { deposit: 'Dépôt', withdrawal: 'Retrait' } },
     '[data-tax-crypto-transfers-rows]': rows(),
@@ -379,6 +381,20 @@ test('an empty problem list shows the cautious empty state rather than an empty 
   assert.equal(ui.elements['[data-tax-problems]'].hidden, false)
   assert.equal(ui.elements['[data-tax-problems-table]'].hidden, true)
   assert.equal(ui.elements['[data-tax-problems-empty]'].hidden, false)
+  assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
+})
+
+test('recognized operations keep asset-denominated fees in their own fiscal review table', async () => {
+  const ui = renderTax(new Map([['kraken.taxReport:5:0', 'job1']]))
+  await ui.reply({ jobId: 'job1', status: 'done', report: { ...taxReport, problemTransactions: [], fiscalReview: [
+    { date: '13/05/2026 12:27:23', asset: 'USDC / XXBT', reason: 'frais à vérifier', movements: [
+      { asset: 'USDC', amount: '-200', fee: '0' },
+      { asset: 'XXBT', amount: '0.003', fee: '0.0000075' }
+    ] }
+  ] } })
+  assert.equal(ui.elements['[data-tax-fiscal-review]'].hidden, false)
+  assert.deepEqual(ui.elements['[data-tax-fiscal-review-rows]'].values[0].map(cell => cell.textContent),
+    ['13/05/2026 12:27:23', 'USDC / XXBT', '-200 USDC ; 0,003 XXBT', '0 USDC ; 0,0000075 XXBT', 'frais à vérifier'])
   assert.deepEqual(ui.elements['[data-tax-problems-rows]'].values, [])
 })
 

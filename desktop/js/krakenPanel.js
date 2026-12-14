@@ -147,6 +147,16 @@
               conversion.creditAsset, quantity.format(conversion.creditAmount)])
           }
         }
+        const fiscalReview = tax.querySelector('[data-tax-fiscal-review]')
+        const fiscalReviewRows = tax.querySelector('[data-tax-fiscal-review-rows]')
+        fiscalReviewRows.replaceChildren()
+        fiscalReview.hidden = !Array.isArray(report.fiscalReview) || report.fiscalReview.length === 0
+        if (!fiscalReview.hidden) {
+          for (const operation of report.fiscalReview) {
+            appendRow(fiscalReviewRows, [operation.date, operation.asset, problemAmounts(operation, 'amount'),
+              problemAmounts(operation, 'fee'), operation.reason])
+          }
+        }
         problemRows.replaceChildren()
         problems.hidden = !Array.isArray(report.problemTransactions)
         if (!problems.hidden) {

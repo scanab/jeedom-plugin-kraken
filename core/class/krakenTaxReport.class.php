@@ -81,7 +81,9 @@ final class TaxReport
         $groups = [];
         foreach ($normalizedLedger as $ledgerId => $entry) {
             $exchange = in_array($entry->type, self::EXCHANGE_TYPES, true);
-            if ($exchange) {
+            if ($entry->type === 'settled') {
+                $groups['settled:' . $entry->refid][] = $entry;
+            } elseif ($exchange) {
                 $groups['trade:' . $entry->refid][] = $entry;
             } elseif (isset($delistingIds[$ledgerId])) {
                 $key = 'delisting:' . $delistingIds[$ledgerId] . ':' . sprintf('%.17g', (float) $entry->time);
@@ -122,6 +124,7 @@ final class TaxReport
         $cryptoTransfers = [];
         $creditsByKind = ['stakingRewards' => [], 'airdrops' => []];
         $marginSummary = [];
+        $fiscalReview = [];
         foreach (range($firstYear, $currentYear) as $year) {
             $fiscalYear = $year >= self::FIRST_TAX_YEAR;
             if ($year === self::FIRST_TAX_YEAR) {
@@ -221,14 +224,18 @@ final class TaxReport
                     $balances = $after;
                     continue;
                 }
-                if ($first->aclass === 'currency' && !self::isEuro($first)
-                    && !in_array(ltrim($first->asset, 'Z'), self::OTHER_FIAT, true)
-                    && (($first->type === 'deposit' && $first->amount > 0) || ($first->type === 'withdrawal' && $first->amount < 0))) {
+                $cryptoFunding = count($taxGroup) === 1 && $first->aclass === 'currency' && $first->fee >= 0
+                    && !self::isFiatAsset(Market::underlyingAsset($first->asset))
+                    && (($first->type === 'deposit' && $first->amount > 0) || ($first->type === 'withdrawal' && $first->amount < 0));
+                if ($cryptoFunding) {
                     $cryptoTransfers[] = ['date' => $date->format('d/m/Y H:i:s'), 'type' => $first->type,
                         'asset' => $first->asset, 'amount' => abs($first->amount), 'fee' => $first->fee];
                 }
                 $rejection = '';
-                if (count($taxGroup) === 1 && self::isEuro($first) && in_array($first->type, ['deposit', 'withdrawal'], true)) {
+                if ($cryptoFunding) {
+                    $basisProblem = $basisProblem ?? __('Dépôt ou retrait crypto : contrepartie externe et capital fiscal à vérifier', __FILE__)
+                        . ' (' . $date->format('d/m/Y') . ')';
+                } elseif (count($taxGroup) === 1 && self::isEuro($first) && in_array($first->type, ['deposit', 'withdrawal'], true)) {
                     if ($first->type === 'deposit' && $first->amount > 0) {
                         $row['deposits'] += $first->amount;
                     } elseif ($first->type === 'withdrawal' && $first->amount < 0) {
@@ -237,6 +244,10 @@ final class TaxReport
                         $historyProblem = $historyProblem ?? __('Mouvement EUR non reconnu', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                         $groupProblems[] = __('Mouvement EUR non reconnu', __FILE__);
                     }
+                } elseif ($ledgerReporting && self::isEuroMarginSettlement($taxGroup)) {
+                    $reason = __('Règlement de marge : coût fiscal des cryptos reçues à vérifier', __FILE__);
+                    $basisProblem = $basisProblem ?? $reason . ' (' . $date->format('d/m/Y') . ')';
+                    $fiscalReview[] = self::ledgerProblem($taxGroup, $reason);
                 } elseif ($ledgerReporting && count($taxGroup) === 1 && $first->aclass === 'currency'
                     && (($first->type === 'margin' && self::isFiatAsset($first->asset))
                         || ($first->type === 'rollover' && self::isFiatAsset($first->asset) && $first->amount === 0.0))) {
@@ -276,7 +287,7 @@ final class TaxReport
                         if ($fiscalYear) {
                             $basis += $cost;
                         } else {
-                            $unitCost = $cost / $in->amount;
+                            $unitCost = $cost / ($in->amount - $in->fee);
                             $asset = $stakingAliases[$in->asset] ?? $in->asset;
                             $previous = $openingCosts[$asset] ?? ['total' => 0.0, 'unit' => $unitCost];
                             $openingCosts[$asset] = [
@@ -350,6 +361,10 @@ final class TaxReport
                             }
                             $row['sales'][] = $sale;
                         }
+                    } elseif ($out->fee > 0 || $in->fee > 0) {
+                        $reason = __('Échange crypto-crypto reconnu : traitement fiscal des frais à vérifier', __FILE__);
+                        $basisProblem = $basisProblem ?? $reason . ' (' . $date->format('d/m/Y') . ')';
+                        $fiscalReview[] = self::ledgerProblem($taxGroup, $reason);
                     } elseif (!$fiscalYear) {
                         $basisProblem = $basisProblem ?? __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__) . ' (' . $date->format('d/m/Y') . ')';
                         $groupProblems[] = __('Capital au 01/01/2019 à reconstituer : échange crypto-crypto antérieur', __FILE__);
@@ -457,6 +472,10 @@ final class TaxReport
             unset($problem['_time']);
         }
         unset($problem);
+        foreach ($fiscalReview as &$operation) {
+            unset($operation['_time']);
+        }
+        unset($operation);
         return ['asOf' => $asOf->format('d/m/Y H:i:s'), 'years' => array_values(array_reverse($rows, true)),
             'openingBasisReason' => $openingBasisReason,
             'marginReconciled' => $marginGroups !== [],
@@ -465,6 +484,7 @@ final class TaxReport
             'stakingRewards' => array_merge([], ...array_reverse($creditsByKind['stakingRewards'])),
             'airdrops' => array_merge([], ...array_reverse($creditsByKind['airdrops'])),
             'marginSummary' => array_merge([], ...array_map('array_values', array_reverse($marginSummary, true))),
+            'fiscalReview' => array_reverse($fiscalReview),
             'stakingTransfers' => $stakingTransfers,
             'delistingConversions' => $delistingConversions];
     }
@@ -669,15 +689,18 @@ final class TaxReport
     {
         $debits = $credits = [];
         foreach ($ledger as $entry) {
-            if ($entry->type !== 'transfer' || $entry->subtype !== 'delistingconversion'
+            if ($entry->type !== 'transfer'
                 || $entry->aclass !== 'currency' || isset($coveredLedgerIds[$entry->_ledgerId])
                 || self::decimalMagnitude($entry->_reportedAmounts['fee']) !== '0') {
                 continue;
             }
             $asset = strtoupper($entry->asset);
-            if (in_array($asset, ['USDT', 'USDT.F'], true) && $entry->amount < 0) {
+            $render = $entry->subtype === 'spotfromfutures'
+                && gmdate('Y-m', (int) $entry->time) === '2024-08';
+            $stablecoin = $entry->subtype === 'delistingconversion';
+            if ((($stablecoin && in_array($asset, ['USDT', 'USDT.F'], true)) || ($render && $asset === 'RNDR')) && $entry->amount < 0) {
                 $debits[] = $entry;
-            } elseif ($asset === 'USDC' && $entry->amount > 0) {
+            } elseif ((($stablecoin && $asset === 'USDC') || ($render && $asset === 'RENDER')) && $entry->amount > 0) {
                 $credits[] = $entry;
             }
         }
@@ -688,10 +711,17 @@ final class TaxReport
             $whole = str_pad($whole, 3, '0', STR_PAD_LEFT);
             $onePercent = substr($whole, 0, -2) . '.' . substr($whole, -2) . $fraction;
             foreach ($credits as $credit) {
+                if ($debit->subtype !== $credit->subtype) {
+                    continue;
+                }
                 $creditAmount = self::decimalMagnitude($credit->_reportedAmounts['amount']);
-                if (abs((float) $credit->time - (float) $debit->time) <= 86400
-                    && self::compareDecimalAmounts(self::addRewardAmounts($creditAmount, $onePercent), $debitAmount) >= 0
-                    && self::compareDecimalAmounts(self::addRewardAmounts($debitAmount, $onePercent), $creditAmount) >= 0) {
+                $delay = abs((float) $credit->time - (float) $debit->time);
+                $matches = $debit->subtype === 'spotfromfutures'
+                    ? $delay <= 10 * 86400 && $creditAmount === $debitAmount
+                    : $delay <= 86400
+                        && self::compareDecimalAmounts(self::addRewardAmounts($creditAmount, $onePercent), $debitAmount) >= 0
+                        && self::compareDecimalAmounts(self::addRewardAmounts($debitAmount, $onePercent), $creditAmount) >= 0;
+                if ($matches) {
                     $candidates[$debit->_ledgerId][] = $credit;
                     $candidates[$credit->_ledgerId][] = $debit;
                 }
@@ -1066,6 +1096,17 @@ final class TaxReport
         return $entry->aclass === 'currency' && in_array($entry->asset, ['ZEUR', 'EUR'], true);
     }
 
+    private static function isEuroMarginSettlement(array $group): bool
+    {
+        if (count($group) !== 2) {
+            return false;
+        }
+        [$out, $in] = $group[0]->amount < 0 ? $group : array_reverse($group);
+        return $out->type === 'settled' && $in->type === 'settled' && $out->time === $in->time
+            && self::isEuro($out) && $out->amount < 0 && $in->amount > 0 && $in->aclass === 'currency'
+            && !self::isFiatAsset(Market::underlyingAsset($in->asset)) && $out->fee === 0.0 && $in->fee === 0.0;
+    }
+
     private static function exchange(array $group, string &$rejection): ?array
     {
         if (count($group) !== 2) {
@@ -1105,12 +1146,8 @@ final class TaxReport
                 return null;
             }
         }
-        if (self::isEuro($out) && $in->fee > 0) {
-            $rejection = __('frais prélevés sur la crypto achetée en euros', __FILE__);
-            return null;
-        }
-        if (!self::isEuro($out) && !self::isEuro($in) && ($out->fee > 0 || $in->fee > 0)) {
-            $rejection = __('frais sur un échange crypto-crypto', __FILE__);
+        if (!self::isEuro($in) && $in->fee >= $in->amount) {
+            $rejection = __('quantité crypto nette reçue non positive', __FILE__);
             return null;
         }
         return [$out, $in];

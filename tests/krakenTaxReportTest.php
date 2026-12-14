@@ -104,9 +104,11 @@ expect([
 
 $external = $ledger;
 array_unshift($external, movement('2026-03-01T11:00:00Z', 'F', 'deposit', 'XXBT', '2', '2'));
-$result = TaxReport::summarize($external, $date, true, $price)['years'];
-expect(['incomplete', null, 'exempt'], [$result[0]['status'], $result[0]['gain'], $result[1]['status']],
-    'Un dépôt crypto bloque l’année concernée, sans effacer le calcul des années antérieures');
+$externalReport = TaxReport::summarize($external, $date, true, $price);
+$result = $externalReport['years'];
+expect(['incomplete', null, 'exempt', [], true], [$result[0]['status'], $result[0]['gain'], $result[1]['status'],
+    $externalReport['problemTransactions'], strpos($result[0]['reason'] ?? '', 'contrepartie externe') !== false],
+    'Un dépôt crypto reconnu reste à vérifier fiscalement sans effacer le calcul des années antérieures');
 
 array_unshift($external, movement('2026-03-01T11:01:00Z', 'G', 'withdrawal', 'XXBT', '-0.5', '1.4999', '0.0001'));
 array_unshift($external, movement('2026-03-01T11:02:00Z', 'H', 'deposit', 'ZUSD', '20', '20'));
@@ -228,6 +230,64 @@ foreach ($delistingEntries as $entry) {
 }
 $delistingDate = new DateTimeImmutable('2025-05-01T10:00:00Z');
 $delistingQuote = static function (): ?float { return 1.0; };
+$renderCredit = movement('2024-08-06T13:06:07Z', 'NEW-RENDER', 'transfer', 'RENDER', '1.9', '1.9');
+$renderDebit = movement('2024-08-15T17:22:32Z', 'OLD-RNDR', 'transfer', 'RNDR', '-1.900', '0');
+$renderCredit->subtype = $renderDebit->subtype = 'spotfromfutures';
+$renderOpening = [
+    movement('2024-07-01T10:00:00Z', 'D', 'deposit', 'ZEUR', '10', '10'),
+    movement('2024-07-01T10:01:00Z', 'T', 'trade', 'ZEUR', '-10', '0'),
+    movement('2024-07-01T10:01:00Z', 'T', 'trade', 'RNDR', '1.9', '1.9'),
+];
+$renderReport = TaxReport::summarize(array_reverse(array_merge($renderOpening, [$renderCredit, $renderDebit])),
+    $delistingDate, true, $delistingQuote);
+expect([1, [], ['RENDER' => 1.9], 10.0], [count($renderReport['delistingConversions']), $renderReport['problemTransactions'],
+    $renderReport['years'][1]['composition'], $renderReport['years'][1]['basis']],
+    'La migration RNDR vers RENDER reste neutre même lorsque le crédit précède le débit de neuf jours');
+$renderCredit->amount = $renderCredit->balance = '1.91';
+$renderReport = TaxReport::summarize(array_reverse(array_merge($renderOpening, [$renderCredit, $renderDebit])),
+    $delistingDate, true, $delistingQuote);
+expect([[], 2], [$renderReport['delistingConversions'], count($renderReport['problemTransactions'])],
+    'La règle 1:1 de RENDER ne réutilise pas la tolérance de montant des stablecoins');
+$renderCredit->amount = $renderCredit->balance = '1.9';
+$duplicateRender = clone $renderCredit;
+$duplicateRender->refid = 'OTHER-RENDER';
+$duplicateRender->balance = '3.8';
+$renderReport = TaxReport::summarize(array_reverse(array_merge($renderOpening, [$renderCredit, $duplicateRender, $renderDebit])),
+    $delistingDate, true, $delistingQuote);
+expect([], $renderReport['delistingConversions'], 'Une deuxième contrepartie possible empêche le rapprochement RNDR');
+
+$feeOpening = [
+    movement('2024-02-26T13:06:28Z', 'D', 'deposit', 'ZEUR', '10', '10'),
+    movement('2024-02-26T13:07:28Z', 'T', 'trade', 'ZEUR', '-10', '0'),
+    movement('2024-02-26T13:07:28Z', 'T', 'trade', 'DOT', '2', '1.99', '0.01'),
+];
+$feeReport = TaxReport::summarize(array_reverse($feeOpening), $delistingDate, true, $delistingQuote);
+expect([[], 10.0, ['DOT' => 1.99]], [$feeReport['problemTransactions'], $feeReport['years'][1]['basis'],
+    $feeReport['years'][1]['composition']], 'Un achat EUR conserve son coût effectivement payé et ses quantités nettes de frais');
+$feeReport = TaxReport::summarize(array_reverse(array_merge($feeOpening, [
+    movement('2024-03-01T12:00:00Z', 'SWAP', 'spend', 'DOT', '-1', '0.99'),
+    movement('2024-03-01T12:00:00Z', 'SWAP', 'receive', 'XXBT', '0.001', '0.00099', '0.00001'),
+    movement('2024-03-01T12:00:00Z', 'DUST', 'trade', 'DOT', '-0.00000069', '0.98999931'),
+])), $delistingDate, true, $delistingQuote);
+expect([1, '0.00001', 1, [], 'incomplete', null], [count($feeReport['fiscalReview']),
+    $feeReport['fiscalReview'][0]['movements'][1]['fee'], count($feeReport['problemTransactions']),
+    $feeReport['years'][1]['sales'], $feeReport['years'][1]['status'], $feeReport['years'][1]['basis']],
+    'Les frais du swap sont présentés séparément sans créer une cession en euros ni écarter un micro-débit isolé');
+
+$settlementDebit = movement('2018-04-27T15:30:30Z', 'SETTLEMENT', 'settled', 'ZEUR', '-9', '1');
+$settlementCredit = movement('2018-04-27T15:30:30Z', 'SETTLEMENT', 'settled', 'XXMR', '0.04', '0.04');
+$settlementLedger = [movement('2018-04-27T15:00:00Z', 'D', 'deposit', 'ZEUR', '10', '10'), $settlementDebit, $settlementCredit];
+$settlementDate = new DateTimeImmutable('2019-01-02');
+$settlementReport = TaxReport::summarize(array_reverse($settlementLedger), $settlementDate, true, $delistingQuote, null, [], [], false, true);
+expect([1, [], 0.0, [], ['XXMR' => 0.04], 'incomplete'], [count($settlementReport['fiscalReview']),
+    $settlementReport['problemTransactions'], $settlementReport['years'][1]['purchases'], $settlementReport['marginSummary'],
+    $settlementReport['years'][1]['composition'], $settlementReport['years'][0]['status']],
+    'Un règlement de position reconnu ne devient ni achat Spot ni perte sur marge');
+$settlementCredit->refid = 'OTHER';
+$settlementReport = TaxReport::summarize(array_reverse($settlementLedger), $settlementDate, true, $delistingQuote, null, [], [], false, true);
+expect([[], 2], [$settlementReport['fiscalReview'], count($settlementReport['problemTransactions'])],
+    'Un règlement ne se rapproche pas par l’heure seule');
+
 $delistingReport = TaxReport::summarize(array_reverse(array_merge($delistingBase, $delistingEntries)),
     $delistingDate, true, $delistingQuote);
 expect([[], 2, 100.0, 'noSales', 0.0, 0.0], [

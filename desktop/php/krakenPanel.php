@@ -316,12 +316,20 @@ $escape = static function (string $text): string {
                     </table></div>
                 </section>
                 <section data-tax-delisting hidden>
-                    <h4>{{Conversions de delisting rapprochées}}</h4>
-                    <p class="help-block">{{Conversions USDT vers USDC identifiées par le sous-type delistingconversion : écart maximal de 24 heures, différence de quantité au plus 1 %, sans frais et contrepartie unique. Elles sont traitées comme des échanges crypto-crypto, pas comme des ventes en euros. Une cession pendant une conversion reste à vérifier.}}</p>
-                    <p data-tax-delisting-empty hidden>{{Aucune conversion de delisting rapprochée.}}</p>
+                    <h4>{{Conversions et migrations rapprochées}}</h4>
+                    <p class="help-block">{{Conversions USDT vers USDC : au plus 24 heures d’écart et 1 % de différence. Migration RNDR vers RENDER : quantités identiques, au plus 10 jours d’écart en août 2024. Dans les deux cas, les écritures doivent être sans frais et la paire unique. Une cession pendant une conversion reste à vérifier.}}</p>
+                    <p data-tax-delisting-empty hidden>{{Aucune conversion ou migration de jeton rapprochée.}}</p>
                     <div class="table-responsive" data-tax-delisting-table hidden><table class="table table-condensed table-striped">
                         <thead><tr><th>{{Date de fin (Paris)}}</th><th>{{Actif débité}}</th><th>{{Quantité débitée}}</th><th>{{Actif crédité}}</th><th>{{Quantité créditée}}</th></tr></thead>
                         <tbody data-tax-delisting-rows></tbody>
+                    </table></div>
+                </section>
+                <section data-tax-fiscal-review hidden>
+                    <h4>{{Opérations reconnues à vérifier fiscalement}}</h4>
+                    <p class="help-block">{{Ces écritures sont rapprochées et leurs frais figurent dans les soldes du registre. Le plugin ne suppose pas de traitement fiscal pour les frais d’un échange crypto-crypto ou le règlement d’une position sur marge.}}</p>
+                    <div class="table-responsive"><table class="table table-condensed table-striped">
+                        <thead><tr><th>{{Date (Paris)}}</th><th>{{Actifs}}</th><th>{{Montants hors frais}}</th><th>{{Frais}}</th><th>{{Motif}}</th></tr></thead>
+                        <tbody data-tax-fiscal-review-rows></tbody>
                     </table></div>
                 </section>
                 <section data-tax-problems hidden>
@@ -342,7 +350,7 @@ $escape = static function (string $text): string {
                 <section data-tax-crypto-transfers hidden
                          data-deposit="{{Dépôt}}" data-withdrawal="{{Retrait}}">
                     <h4>{{Dépôts et retraits crypto repérés}}</h4>
-                    <p class="help-block">{{Rapprochez ces mouvements avec vos autres comptes et portefeuilles. Le registre Kraken seul ne permet pas de déterminer où se trouvent les fonds, comment ils ont été utilisés ni s’ils sont perdus. La liste ne modifie pas le calcul fiscal.}}</p>
+                    <p class="help-block">{{Rapprochez ces mouvements avec vos autres comptes et portefeuilles. Le registre Kraken seul ne permet pas de déterminer leur contrepartie ni leur effet sur le capital fiscal. Les quantités sont prises en compte dans les soldes Kraken, mais le capital fiscal reste à vérifier.}}</p>
                     <p data-tax-crypto-transfers-empty hidden>{{Aucun dépôt ou retrait crypto repéré dans le registre lu.}}</p>
                     <div class="table-responsive" data-tax-crypto-transfers-table hidden><table class="table table-condensed table-striped">
                         <thead><tr><th>{{Date (Paris)}}</th><th>{{Mouvement}}</th><th>{{Actif}}</th><th>{{Quantité hors frais}}</th><th>{{Frais (dans le même actif)}}</th></tr></thead>
